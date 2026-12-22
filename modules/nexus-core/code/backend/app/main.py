@@ -41,6 +41,7 @@ from .modules.planner.unified_router import router as planner_unified_router
 from .modules.prefs.router import router as prefs_router
 from .modules.prefs.service import ConflictError as PrefsConflictError
 from .modules.projector.rebuild import backfill_lanes_if_empty
+from .modules.private_usage.router import router as private_usage_router
 from .modules.restore.router import router as restore_router
 from .modules.restore.service import NotEmptyError
 from .modules.timer.agents import TooManyAnonymousRunsError
@@ -106,6 +107,7 @@ def health() -> dict[str, str]:
 app.include_router(events_router, prefix=API_PREFIX)
 app.include_router(timer_router, prefix=API_PREFIX)
 app.include_router(agents_router, prefix=API_PREFIX)  # v2.1 AI 代理运行
+app.include_router(private_usage_router, prefix=API_PREFIX)  # v2.65 私人文件夹只报用量
 app.include_router(sessions_router, prefix=API_PREFIX)  # v2.11 改挂未分类时间
 app.include_router(planner_unified_router, prefix=API_PREFIX)
 app.include_router(views_router, prefix=API_PREFIX)

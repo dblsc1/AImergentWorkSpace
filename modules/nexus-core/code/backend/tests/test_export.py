@@ -52,6 +52,8 @@ _COLLECTIONS = (
     "activity_secretary_reports", "activity_questions",
     # v2.44 代理去向规则。
     "agent_place_rules", "agent_name_rules",
+    # v2.65 私人文件夹只报用量（只存 token 合计与有无申报；不导出）。
+    "agent_private_usage", "agent_private_declared",
 )
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import json
 import os
 import re
 from typing import Any
@@ -245,6 +246,49 @@ def test_runs_that_reported_usage_show_a_token_row_and_the_header_adds_the_total
         assert row.locator(".ag-run-k").inner_text() == "token"
         assert row.locator(".ag-run-v").inner_text() == "输入 182k（缓存 150k）· 输出 9.1k（推理 3.0k）· gpt-x"
         assert runs.nth(0).locator(".ag-run-tokens").count() == 0                                           # r9 没报过用量：没有这一行
+
+
+_BASE_SUB = "agent 最近 7 天工作了 3 小时 6 分钟，并行峰值 2，现在有 1 个正在工作"
+
+
+def _private_setup(status: int, body: Any):
+    """agents/private-usage 的桩（re.compile：CI 的 Playwright 1.49 里 glob 结尾的 ** 不跨 / 与 ?）；请求的 URL 记在 st.private_urls。"""
+    def setup(st: Stage) -> None:
+        _setup(st)
+        st.private_urls = []
+
+        def answer(route) -> None:
+            st.private_urls.append(route.request.url)
+            route.fulfill(status=status, content_type="application/json", body=json.dumps(body))
+        st.page.route(re.compile(r".*/api/core/agents/private-usage(\?.*)?$"), answer)
+    return setup
+
+
+def _sub_with_private(browser, base, status: int, body: Any) -> tuple[str, list[str]]:
+    with open_stage(browser, base, setup=_private_setup(status, body)) as st:
+        _open(st)
+        return st.page.locator("#agPage .ag-sub").inner_text(), st.private_urls
+
+
+def test_private_tokens_are_appended_to_the_header_when_declared_with_usage(browser, base) -> None:  # noqa: F811  三十七·6
+    sub, urls = _sub_with_private(browser, base, 200, {"declared": True, "tokens": {"input": 250000, "cachedInput": 0, "output": 50000, "reasoningOutput": 0}, "days": []})
+    assert sub == _BASE_SUB + "，私人 token 300k", sub
+    assert urls and re.search(r"\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d$", urls[0]), urls
+
+
+def test_declared_without_usage_shows_private_token_zero(browser, base) -> None:  # noqa: F811  三十七·6
+    sub, _ = _sub_with_private(browser, base, 200, {"declared": True, "tokens": {"input": 0, "cachedInput": 0, "output": 0, "reasoningOutput": 0}, "days": []})
+    assert sub == _BASE_SUB + "，私人 token 0", sub
+
+
+def test_not_declared_and_zero_shows_nothing(browser, base) -> None:  # noqa: F811  三十七·6
+    sub, _ = _sub_with_private(browser, base, 200, {"declared": False, "tokens": {"input": 0, "cachedInput": 0, "output": 0, "reasoningOutput": 0}, "days": []})
+    assert sub == _BASE_SUB, sub
+
+
+def test_private_usage_404_shows_nothing_and_no_error(browser, base) -> None:  # noqa: F811  三十七·6
+    sub, urls = _sub_with_private(browser, base, 404, {"detail": "Not Found"})
+    assert urls and sub == _BASE_SUB, sub
 
 
 def test_click_a_card_opens_a_detail_with_one_small_card_per_run_newest_first(browser, base) -> None:  # noqa: F811
