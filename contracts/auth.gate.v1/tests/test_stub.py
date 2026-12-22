@@ -1677,9 +1677,13 @@ def test_viewing_verify_is_member_tenant_read_only(team, users):
     assert (status, h.get("X-Nexus-Tenant"), h.get("X-Nexus-Scope")) == (204, ids["bob"], "read")
     for method in ("POST", "PUT", "DELETE", "PATCH"):
         assert _verify(team, both, method, "/api/core/activities")[0] == 403
-    # 上报面在 read 的放行表里：门怎么说就怎么放，不多也不少
-    assert _verify(team, both, "POST", "/api/core/agents/start")[0] == 204
-    assert _verify(team, both, "GET", "/api/core/%2e%2e/hive/")[0] == 204  # 不是接口区：当页面
+    # 只放 GET / HEAD：上报面的 POST 也不放（不往成员的泳道里加记录），页面路径上的 POST 同样不放
+    assert _verify(team, both, "POST", "/api/core/agents/start")[0] == 403
+    assert _verify(team, both, "POST", "/hive/pets/anything")[0] == 403
+    assert _verify(team, both, "HEAD", "/hive/")[0] == 204
+    # <前缀>api/ 下别的接口不开（那些后端不认范围头）；借 %2e%2e 绕出接口区的也按接口拒绝
+    assert _verify(team, both, "GET", "/api/agent/chat")[0] == 403
+    assert _verify(team, both, "GET", "/api/core/%2e%2e/hive/")[0] == 403
     # 团队接口不经过 verify，看着别人时照常可用；me 多一个 viewing，user 仍是管理员
     status, _, body = team.req("GET", "/api/auth/me", cookie=both)
     assert json.loads(body) == {"ok": True, "user": {"id": ids["alice"], "name": "alice"},

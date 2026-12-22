@@ -386,8 +386,10 @@ hct2.<签发时间戳>.<到期时间戳>.<纪元>.<范围>.<令牌 id>.<租户>.
 
 | 请求的 `X-Original-URI` | 结果 |
 |---|---|
-| 落在 `<前缀>api/core/` 或 `api/mcp/` 下 | 只有 `read` 范围放行表（「权限范围与匿名上报」节）允许的「方法 + 路径」放行：`204`，带 `X-Nexus-Tenant: M` 与 `X-Nexus-Scope: read`；其余 `403` |
-| 别的（页面、静态文件） | `204`，带 `X-Nexus-Tenant: M` 与 `X-Nexus-Scope: read` |
+| 方法不是 `GET` / `HEAD`（含网关没转 `X-Original-Method`） | `403`。上报面的几个 `POST` 也在内：管理员不往成员的泳道里加记录 |
+| `GET` / `HEAD`，落在 `<前缀>api/core/` 或 `api/mcp/` 下 | `read` 范围放行表（「权限范围与匿名上报」节）允许的放行：`204`，带 `X-Nexus-Tenant: M` 与 `X-Nexus-Scope: read`；其余 `403` |
+| `GET` / `HEAD`，落在 `<前缀>api/` 下的别处（如 `api/agent/`） | `403`：那些后端不认范围头，放进去就可能以成员的身份写 |
+| `GET` / `HEAD`，别的（页面、静态文件） | `204`，带 `X-Nexus-Tenant: M` 与 `X-Nexus-Scope: read` |
 
 `<前缀>api/auth/` 不经过 verify，所以看着别人的时候团队接口照常可用，管理员随时能切回自己。
 

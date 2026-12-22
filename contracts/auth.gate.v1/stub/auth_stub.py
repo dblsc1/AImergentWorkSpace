@@ -762,9 +762,11 @@ def _verify(headers) -> tuple[int, dict]:
         if tenant is None:
             return 401, {}
         member = viewed_member(_cookie_value(headers.get("Cookie"), VIEW_COOKIE_NAME), tenant, by_id)
-        if member is not None:  # v1.6：管理员在只读地看这个成员——接口只放读，页面照常
+        if member is not None:  # v1.6：管理员在只读地看这个成员——只放 GET / HEAD，接口只放 read 能读的那两处
             area = _api_area(uri)
-            if area is not None and not scope_allows("read", method, uri, area):
+            readable = (scope_allows("read", method, uri, area) if area is not None
+                        else not unquote((uri or "").split("?", 1)[0]).startswith(f"{BASE_PATH}api/"))  # api/agent/ 等别的接口不开
+            if method not in ("GET", "HEAD") or not readable:
                 return 403, {}
             return 204, {"X-Nexus-Tenant": member[0], "X-Nexus-Scope": "read"}
         return 204, {"X-Nexus-Tenant": tenant} if tenant else {}
