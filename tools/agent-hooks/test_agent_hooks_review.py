@@ -133,6 +133,9 @@ class DeadCliRealProcessTests(_IsolatedHomeMixin, unittest.TestCase):
             while time.monotonic() < deadline and not stops():
                 time.sleep(0.1)
             self.assertEqual([r["body"] for r in stops()], [{"outcome": "cancelled"}])  # 恰好一次
+            deadline = time.monotonic() + 10  # 状态文件是 stop 的响应回来之后才删的：服务端先记到请求，等一下
+            while time.monotonic() < deadline and claude_hook._read_state("s1") is not None:
+                time.sleep(0.05)
             self.assertIsNone(claude_hook._read_state("s1"))
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline and Path(f"/proc/{driver}").exists():

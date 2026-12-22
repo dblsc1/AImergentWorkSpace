@@ -59,7 +59,8 @@ page "${bp}auto/" modules/assistant/code/frontend/auto.html
 hive=$(curl -s -b "$jar" "$base${bp}hive/")
 check 1 "$(grep -c "window.HONEYCOMB_BASE=\"$bp\"" <<<"$hive")" "页面拿到站点前缀"
 for a in $(grep -oE '(src|href)="[^"]*__cockpit/[^"]*"' <<<"$hive" | sed -E 's/^[a-z]+="//; s/"$//'); do
-  check 200 "$(code -b "$jar" "$base$a")" "  注入的 $a"
+  case $a in /*) url=$base$a ;; *) url=$base${bp}hive/$a ;; esac   # 页面自己写的相对地址（../__cockpit/clockface.js）按页面地址解
+  check 200 "$(code -b "$jar" "$url")" "  注入的 $a"
 done
 
 # AI 桥（mcp.tools.v1 传输 + mcp.tools.v2 工具，gateway.v1 第八节）：MCP 过门；登录态经网关（cookie、没有范围头）调得到 20 个工具（18 + 自动跟踪的两个），不是只读的只有 6 个写工具与自动跟踪的两个。
