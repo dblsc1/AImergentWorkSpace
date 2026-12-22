@@ -50,4 +50,14 @@ assert.ok(S.why(401, null).includes("登录已过期"));
 assert.ok(S.why(409, "too_many_tokens").includes("100"));
 assert.ok(S.why(503, null).includes("AUTH_SECRET"));
 assert.strictEqual(S.why(500, "boom"), "没成功（HTTP 500，boom）。");
+
+assert.ok(S.passwordWhy(403, "wrong_password").includes("当前密码"));
+assert.ok(S.passwordWhy(422, "weak_password").includes("8"));
+assert.ok(S.passwordWhy(429, null).includes("稍后"));
+assert.strictEqual(S.passwordWhy(500, "boom"), "没成功（HTTP 500，boom）。");
+const meAccount = { ok: true, user: { id: "u_ab12", name: "alice" } };
+assert.strictEqual(S.hasOwnAccount(meAccount), true);
+assert.strictEqual(S.hasOwnAccount({ ok: true, user: { id: "u_local", name: "local" } }), false, "共享口令身份");
+assert.strictEqual(S.hasOwnAccount({ ...meAccount, viewing: { id: "u2", name: "bob" } }), false, "管理员看着成员");
+assert.strictEqual(S.hasOwnAccount(null), false);
 console.log("hex-settings-card.test.js ok");

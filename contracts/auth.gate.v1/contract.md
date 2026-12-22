@@ -1,6 +1,8 @@
 # auth.gate.v1 —— 一道登录门（开放契约）
 
-> **契约 id**：`auth.gate.v1`。**当前版本 v1.7**（2026-12-22，纯追加，见文末变更记录）。
+> **契约 id**：`auth.gate.v1`。**当前版本 v1.8**（2026-12-22，纯追加，见文末变更记录）。
+>
+> **v1.8**：团队管理员能在网页上建账号、停用 / 启用账号、重设成员的密码；每个人能自己改密码。见「团队：管理员管账号；自己改密码」节。
 >
 > **v1.7**：团队管理员看着某个成员时，可以替他改三处设置（账号级设置、设备的检测设置、「允许 AI 直接改分类规则」）；别的写入照旧不放。见「团队：管理员改成员的设置」节。
 >
@@ -435,6 +437,48 @@ v1.6 的实现不认这三处，只是少一个能力（`403`）。没设 `AUTH_
 
 代码：`MEMBER_SETTINGS_WRITES`、`_member_settings_write`、`_verify`（cookie 一支）。
 
+## 团队：管理员管账号；自己改密码（v1.8，可选）
+
+仓主 2026-12-22 定：「管理员有超管密码，网页面板把基础功能都做上。」账号原来只能在认证容器里用命令行建；现在团队管理员（`AUTH_TEAM_ADMINS`）在 `<前缀>team/` 页就能建账号、停用 / 启用、重设成员密码，每个人能自己改密码。
+
+### 五个端点（规范性）
+
+共同点：只认会话 cookie（Bearer 不认）；须 `Content-Type: application/json`；体上限与 `400` / `413` / `415` 同 `POST /api/auth/tokens`；**不看看成员 cookie**——调用者永远是登录的那个账号本人；`401` 为 `{"ok": false, "error": "not_logged_in"}`。前四个（`team/accounts` 下）要求调用者是团队管理员，否则 `403 {"ok": false, "error": "not_team_admin"}`（同 `GET /api/auth/team`；没开团队功能、没配账号文件时没有管理员，也是它）。
+
+| 端点 | 请求体 | 成功 | 失败 |
+|---|---|---|---|
+| `POST <前缀>api/auth/team/accounts` 建账号 | `{"name", "password"}` | `201 {"ok": true, "user": {"id", "name"}}` | `422 bad_name`（名字转小写后须符合 `NAME_RE`，同命令行 `adduser`）；`409 name_taken`；`422 weak_password`（不是字符串或短于 8 位）；`409 too_many_accounts`（账号文件至多 200 个账号）；`503 accounts_unavailable`（账号文件读不出） |
+| `POST <前缀>api/auth/team/accounts/disable` 停用 | `{"user": "<账号 id>"}` | `204` | `404 no_such_member`；`409 cannot_disable_self` |
+| `POST <前缀>api/auth/team/accounts/enable` 启用 | `{"user": "<账号 id>"}` | `204` | `404 no_such_member` |
+| `POST <前缀>api/auth/team/accounts/password` 管理员重设成员密码 | `{"user": "<账号 id>", "password"}` | `204` | `404 no_such_member`；`409 use_own_password_change`（自己）；`422 weak_password` |
+| `POST <前缀>api/auth/password` 自己改密码 | `{"old", "new"}` | `204`，响应清掉会话 cookie（开了团队功能时同时清看成员 cookie） | `403 wrong_password`（`old` 不对，计入登录同一个按来源的失败限次）；`429`（超限，**先查限次再验密码**，带 `Retry-After`，无 body）；`422 weak_password`；`403 no_account`（共享口令身份没有账号） |
+
+- 失败体都是 `{"ok": false, "error": "<码>"}`。停用与启用幂等：已经是那个状态也回 `204`。启用自己照常 `204`。
+- 建账号的租户 id 与命令行一样随机生成（`u_` + 16 位十六进制）；管理员设初始密码，所以每个人应当自己改一次密码（`POST api/auth/password`）。
+- 管理员重设与自己改密码都换掉该账号的会话盐，**与命令行 `passwd` 完全一样**：它的会话 cookie、设备令牌、（管理员的）看成员 cookie 随之作废，两秒内生效。
+- `POST api/auth/password` 不要求团队功能：没设 `AUTH_TEAM_ADMINS` 时它照常工作，另外四个都是 `403`。
+- 一次请求里的「读—改—写」整段持账号文件的排他锁（命令行用的同一把），写完立刻刷新本进程的账号内存视图；两个同时到的建账号请求不会丢更新。
+- 日志与响应里任何地方都不出现密码。
+
+### 停用（规范性）
+
+账号文件里账号的 `disabled: true` 就是停用。停用的账号：
+
+- 登录与密码错**不可区分**（同一个 `401`，同样计入失败限次，同样算一遍哈希）；
+- 它的会话 cookie 不再通过 verify（`401`），它的设备令牌不再通过 verify（`401`），它（作为管理员）发出的看成员 cookie 随之失效；
+- 数据原样保留；管理员仍能在「团队」页切过去看它；
+- 启用后，没有到期的会话与令牌自行恢复（停用不换盐、不动纪元）。
+
+`GET /api/auth/team` 的每个成员多一个 `"disabled": true | false`。
+
+### 失败方向与不变量
+
+verify 仍不做文件 IO：停用标记在后台线程读账号文件时进内存视图，与删账号、改密码同样最多晚 `RELOAD_EVERY` 秒生效（本进程里改的立刻刷新）；仍无 body、任何异常 `401`。没设 `AUTH_TEAM_ADMINS` 时除 `POST api/auth/password` 外，所有已有端点的响应与 v1.7 逐字节相同。
+
+命令行：`users` 给停用的账号多打第三列 `disabled`；新增 `disable <名字>`、`enable <名字>`，写同一个标记。
+
+代码：`ACCOUNTS.disabled`、`_team_account_create`、`_team_account_toggle`、`_team_account_password`、`_own_password`、`_account_write`、`check_login`、`token_tenant`、`device_identity`。
+
 ## 消费方怎么接
 
 用 `contracts/gateway.v1`：`include /etc/nginx/honeycomb/gate.inc;` 一行即受门保护并
@@ -654,7 +698,7 @@ docker compose exec auth python /app/auth_stub.py revoke-token 0000000000000000 
 | `AUTH_BASE_PATH` | ❌ | `/` | 站点前缀，cookie 的 `Path` 跟着它（compose 里 = `HONEYCOMB_BASE_PATH`）；设备令牌只认 `<它>api/core/`（v1.3 起加 `<它>api/mcp/`）。格式不对拒绝启动 |
 | `AUTH_TOKENS_FILE` | ❌ | 账号文件同目录的 `tokens.json`（compose 里 = `/data/tokens.json`，同一个数据卷；只开共享口令时也在） | 设备令牌的纪元文件（v1.2）。它与 `AUTH_USERS_FILE` 都没设 = 不发令牌 |
 | `AUTH_TOKEN_DAYS` | ❌ | `365` | 设备令牌有效期天数（v1.2） |
-| `AUTH_TEAM_ADMINS` | ❌ | 空（功能关） | （v1.6）逗号分隔的账号名，这些账号是团队管理员，能在 `<前缀>team/` 页只读地看别的账号的数据；（v1.7）并能替成员改三处设置。见「团队」两节 |
+| `AUTH_TEAM_ADMINS` | ❌ | 空（功能关） | （v1.6）逗号分隔的账号名，这些账号是团队管理员，能在 `<前缀>team/` 页只读地看别的账号的数据；（v1.7）并能替成员改三处设置；（v1.8）并能建账号、停用、重设密码。见「团队」三节 |
 | `AUTH_ANONYMOUS_REPORT` | ❌ | `true` | （v1.4）单人模式下不带凭据的请求能不能上报代理运行。**开着 = 能连到端口的人都能往泳道里加记录（读不到任何东西）**；端口对外开放时设 `false`。有账号时它不起作用（匿名一律 `401`） |
 
 **限次**：同一对端 15 分钟内错 10 次，之后 `429` 直到窗口滑过去。只数失败。
@@ -669,6 +713,7 @@ docker compose exec auth python /app/auth_stub.py revoke-token 0000000000000000 
 | 2026-09-17 | v1 首版。契约文本从 `stub/auth_stub.py` 的实际行为反推得出 |
 | 2026-09-23 | 站点前缀（`contracts/gateway.v1` 第七节）：cookie `Path` 从固定 `/` 改为站点前缀（缺省仍是 `/`，未挂子路径的部署零变化）；占位实现加 `AUTH_BASE_PATH`；自带登录页从自己的地址推前缀，`next` 只接受前缀内地址 |
 | 2026-09-23 | **v1.1（纯追加）**：verify 的 `204` 可带 `X-Nexus-Tenant`，可回 `403`（登录了但没有可用租户）；新增 `GET /api/auth/me`，冻结最小形状 `{ok, user:{id, name}}`，`user.id` 等于 verify 的租户；login 请求体可带 `username`；login 可回 `429`；health 可带 `accounts` / `sharedPassword`；换实现清单加多用户与限次两条；安全约定加「只存哈希」「限次按网关看到的对端算」。占位实现加账号+密码（scrypt、账号文件、命令行管理、改密码/删账号作废会话），共享口令模式行为不变。引用改为按函数名，不再按行号 |
+| 2026-12-22 | **v1.8（纯追加，契约先行）**：网页管账号（仓主 2026-12-22：「网页面板把基础功能都做上」）。新增 `POST api/auth/team/accounts`（建账号）、`.../disable`、`.../enable`、`.../password`（管理员重设成员密码），都只认会话 cookie、须 `application/json`，要求团队管理员；新增 `POST api/auth/password`（自己改密码，任何账号，错旧密码计入登录的失败限次）；账号多一个 `disabled` 标记，停用的账号不能登录、会话与设备令牌不再通过 verify，`GET api/auth/team` 的成员多 `disabled`；命令行 `users` 多一列、新增 `disable` / `enable`。没设 `AUTH_TEAM_ADMINS` 时只有 `api/auth/password` 是新的。三条不变量不变。见「团队：管理员管账号；自己改密码」节 |
 | 2026-12-22 | **v1.7（纯追加，契约先行）**：管理员改成员的设置（仓主 2026-12-22）。带着有效的看成员 cookie 时，verify 多放行三处写入——`PUT activity/settings`、`PUT` / `DELETE detector/settings`、`PUT detector/rules/ai-direct`——回成员的租户、不带范围头；路径原样字节全匹配，表外的写入照旧 `403`。令牌接口不在内。v1.6 的实现不认它只是少一个能力，失败方向是拒绝。三条不变量不变。见「团队：管理员改成员的设置」节 |
 | 2026-12-22 | **v1.6（纯追加，契约先行）**：团队。新增 `GET /api/auth/team`、`POST /api/auth/team/view`（只认会话 cookie）、看成员 cookie；`AUTH_TEAM_ADMINS` 里的账号带着有效的看成员 cookie 时，verify 回成员的租户与 `X-Nexus-Scope: read`，接口只放 `read` 范围放行表允许的，页面照常；`me` 在看着成员时多回 `viewing`。没设变量 = 与 v1.5 完全一样；任何存疑当没有这个 cookie。占位实现：`viewed_member`、`_team_view` |
 | 2026-12-22 | **v1.5（纯追加，契约先行）**：上报面加 `POST <前缀>api/core/agents/{runId}/usage`（代理运行的 token 用量，`contracts/agent.lane.v1`「用量」），`report` 范围与匿名上报可调。只多放行一个「方法 + 路径」，缺省拒绝、原样字节全匹配的规则不变；v1.4 的实现不认它只是少一个能力，失败方向是拒绝（`403`）。占位实现：`REPORT_RE` |

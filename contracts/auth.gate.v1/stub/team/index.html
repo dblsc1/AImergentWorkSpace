@@ -13,6 +13,12 @@
   #bar b { margin-right: 8px; }
   button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 6px; padding: 3px 12px; cursor: pointer; }
   button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #accounts { padding: 6px 12px; border-bottom: 1px solid var(--border); }
+  #accounts summary { cursor: pointer; }
+  #accounts form, .row, .reset { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+  #accounts input { font: inherit; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; }
+  .off { opacity: .7; }
+  #problem { color: #c0392b; margin: 4px 0; min-height: 1em; }
   #frame { flex: 1; border: 0; width: 100%; }
   #denied { padding: 24px; }
   [hidden] { display: none; }
@@ -20,6 +26,16 @@
 </head>
 <body>
 <div id="bar"><b>团队</b><span id="buttons"></span></div>
+<details id="accounts" hidden>
+  <summary>账号</summary>
+  <form id="create">
+    <input id="new-name" type="text" autocomplete="off" placeholder="账号" aria-label="账号" required>
+    <input id="new-password" type="password" autocomplete="new-password" placeholder="密码" aria-label="密码" required>
+    <button type="submit">新建账号</button>
+  </form>
+  <div id="problem" role="status"></div>
+  <div id="rows"></div>
+</details>
 <iframe id="frame" src="about:blank" hidden></iframe>
 <div id="denied" hidden>这个账号不是团队管理员</div>
 <script>
@@ -38,7 +54,94 @@
     });
   }
 
+  var accounts = document.getElementById("accounts"), rows = document.getElementById("rows"), problem = document.getElementById("problem");
+  var ERRORS = {
+    name_taken: "这个账号已经有了",
+    weak_password: "密码至少 8 位",
+    bad_name: "账号只能用小写字母、数字、_ . -，字母或数字开头，最多 32 位",
+    too_many_accounts: "账号太多了（最多 200 个）",
+    no_such_member: "没有这个账号",
+    cannot_disable_self: "不能停用自己",
+    use_own_password_change: "自己的密码在「设置」里改",
+    not_team_admin: "这个账号不是团队管理员",
+    not_logged_in: "登录已过期，重新登录后再来",
+    accounts_unavailable: "账号文件读不出"
+  };
+  function errorLine(status, code) {
+    return ERRORS[code] || (status === 0 ? "网络请求失败" : "没成功（HTTP " + status + "）");
+  }
+  function rowOf(m) {
+    return { id: m.id, name: m.name, statusText: m.disabled ? "已停用" : "", toggle: m.disabled ? "启用" : "停用" };
+  }
+  window.TeamPage = { errorLine: errorLine, rowOf: rowOf };
+
+  // 改账号的请求：成功回 null，失败回一行字。密码只在这一次请求里存在，不放进任何别处。
+  function post(path, body) {
+    return fetch("../api/auth/team/accounts" + path, {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      if (r.status === 401) { location.href = "../login/"; return "登录已过期，重新登录后再来"; }
+      if (r.ok) return null;
+      return r.json().catch(function () { return {}; }).then(function (j) { return errorLine(r.status, j && j.error); });
+    }, function () { return errorLine(0); });
+  }
+
+  function change(path, body) {
+    return post(path, body).then(function (line) {
+      problem.textContent = line || "";
+      if (line) return false;
+      return load().then(function (team) { if (team) { draw(team); } return true; });
+    });
+  }
+
+  function drawRows(team) {
+    rows.textContent = "";
+    team.members.map(rowOf).forEach(function (m) {
+      var row = document.createElement("div"); row.className = "row";
+      var name = document.createElement("span"); name.textContent = m.name; row.appendChild(name);
+      if (m.statusText) { var off = document.createElement("span"); off.className = "off"; off.textContent = m.statusText; row.appendChild(off); }
+      var toggle = document.createElement("button"); toggle.textContent = m.toggle;
+      toggle.onclick = function () {
+        if (m.toggle === "停用") {
+          if (!window.confirm("停用 " + m.name + "？")) return;
+          change("/disable", { user: m.id });
+        } else {
+          change("/enable", { user: m.id });
+        }
+      };
+      row.appendChild(toggle);
+      var reset = document.createElement("button"); reset.textContent = "重设密码"; row.appendChild(reset);
+      var box = document.createElement("span"); box.className = "reset"; box.hidden = true;
+      var pw = document.createElement("input"); pw.type = "password"; pw.autocomplete = "new-password"; pw.setAttribute("aria-label", "新密码"); pw.placeholder = "新密码";
+      var ok = document.createElement("button"); ok.textContent = "确定";
+      reset.onclick = function () { box.hidden = !box.hidden; if (!box.hidden) pw.focus(); };
+      ok.onclick = function () {
+        var value = pw.value; pw.value = "";
+        change("/password", { user: m.id, password: value });
+      };
+      box.appendChild(pw); box.appendChild(ok); row.appendChild(box);
+      rows.appendChild(row);
+    });
+  }
+
+  document.getElementById("create").onsubmit = function (ev) {
+    ev.preventDefault();
+    var name = document.getElementById("new-name"), pw = document.getElementById("new-password");
+    var body = { name: name.value.trim(), password: pw.value };
+    pw.value = "";
+    post("", body).then(function (line) {
+      problem.textContent = line || "";
+      if (line) return;
+      name.value = "";
+      load().then(function (team) { if (team) draw(team); });
+    });
+  };
+
   function draw(team) {
+    accounts.hidden = false;
+    drawRows(team);
     buttons.textContent = "";
     var mine = document.createElement("button");
     mine.textContent = "我的蜂巢";

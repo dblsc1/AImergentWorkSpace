@@ -1,4 +1,4 @@
-"""auth.gate.v1.6 占位实现：真起进程、真发 HTTP，按契约逐条核对。"""
+"""auth.gate.v1.8 占位实现：真起进程、真发 HTTP，按契约逐条核对。"""
 
 from __future__ import annotations
 
@@ -1646,7 +1646,7 @@ def test_team_list_matrix(team, users):
     assert status == 403 and json.loads(body) == {"ok": False, "error": "not_team_admin"}
     _, alice = team.login(username="alice", password=PW)
     status, _, body = team.req("GET", "/api/auth/team", cookie=alice)
-    assert status == 200 and json.loads(body) == {"ok": True, "members": [{"id": ids["bob"], "name": "bob"}],
+    assert status == 200 and json.loads(body) == {"ok": True, "members": [{"id": ids["bob"], "name": "bob", "disabled": False}],
                                                   "viewing": None}
 
 
@@ -1847,3 +1847,245 @@ def test_shared_password_identity_is_never_team_admin(tmp_path, users):
         assert s.req("GET", "/api/auth/team", cookie=cookie)[0] == 403
     finally:
         s.stop()
+
+
+# ── 团队：管理员管账号；自己改密码（v1.8）────────────────────────────
+
+ACCOUNTS_URL = "/api/auth/team/accounts"
+ADMIN_ENDPOINTS = (ACCOUNTS_URL, ACCOUNTS_URL + "/disable", ACCOUNTS_URL + "/enable", ACCOUNTS_URL + "/password")
+
+
+def _raw_post(stub, path, body="{}", cookie="", ctype="application/json", extra=None):
+    c = http.client.HTTPConnection("127.0.0.1", stub.port, timeout=10)
+    h = {"Content-Type": ctype, **({"Cookie": cookie} if cookie else {}), **(extra or {})}
+    c.request("POST", path, body=body, headers=h)
+    r = c.getresponse()
+    out = r.status, r.read()
+    c.close()
+    return out
+
+
+def _err(resp):
+    status, _, body = resp
+    return status, json.loads(body)["error"] if body else None
+
+
+def _admin(team):
+    return team.login(username="alice", password=PW)[1]
+
+
+def _create(team, cookie, name="carol", password="carol-pass-1"):
+    return team.req("POST", ACCOUNTS_URL, {"name": name, "password": password}, cookie=cookie)
+
+
+@pytest.mark.parametrize("path", ADMIN_ENDPOINTS)
+def test_account_admin_endpoints_status_matrix(team, users, path):
+    ids = _ids(users)
+    body = {"name": "carol", "password": "carol-pass-1", "user": ids["bob"]}
+    alice, bob = _admin(team), team.login(username="bob", password=PW)[1]
+    assert _err(team.req("POST", path, body)) == (401, "not_logged_in")
+    assert _err(team.req("POST", path, body, cookie=bob)) == (403, "not_team_admin")
+    # Bearer 不认（令牌既不是会话也不是管理员）
+    assert _raw_post(team, path, json.dumps(body), extra={"Authorization": "Bearer hct2.x"})[0] == 401
+    assert _raw_post(team, path, json.dumps(body), cookie=alice, ctype="text/plain")[0] == 415
+    assert _raw_post(team, path, "[1]", cookie=alice)[0] == 400
+    assert _raw_post(team, path, "x" * 5000, cookie=alice)[0] == 413
+
+
+def test_create_account_rules_and_login(team, users):
+    alice = _admin(team)
+    status, _, body = _create(team, alice, "Carol")  # 名字转小写
+    made = json.loads(body)
+    assert status == 201 and made["ok"] and made["user"]["name"] == "carol" and made["user"]["id"].startswith("u_")
+    status, cookie = team.login(username="carol", password="carol-pass-1")
+    assert status == 204
+    status, _, body = team.req("GET", "/api/auth/me", cookie=cookie)
+    assert json.loads(body)["user"] == made["user"]
+    assert _verify(team, cookie)[1].get("X-Nexus-Tenant") == made["user"]["id"]  # 有自己的租户
+    assert _err(_create(team, alice, "carol")) == (409, "name_taken")
+    assert _err(_create(team, alice, "CAROL")) == (409, "name_taken")
+    for bad in ("", "-x", "a b", "x" * 33, "ａ", "carol\n", 7, None):
+        assert _err(_create(team, alice, bad)) == (422, "bad_name"), bad
+    for weak in ("short", "", 12345678, None):
+        assert _err(_create(team, alice, "dave", weak)) == (422, "weak_password"), weak
+    # 新成员出现在团队列表里
+    status, _, body = team.req("GET", "/api/auth/team", cookie=alice)
+    assert [m["name"] for m in json.loads(body)["members"]] == ["bob", "carol"]
+
+
+def test_create_account_cap_and_no_password_in_file_or_log(team, users):
+    users_file = Path(users["AUTH_USERS_FILE"])
+    alice = _admin(team)
+    data = json.loads(users_file.read_text())
+    for i in range(2, 200):  # 凑满 200 个
+        data["users"][f"filler{i}"] = {"id": f"u_f{i}", "salt": "00", "hash": "00", "sess": "00"}
+    users_file.write_text(json.dumps(data))
+    time.sleep(2.6)
+    assert len(data["users"]) == 200
+    assert _err(_create(team, alice, "overflow", "unique-secret-77")) == (409, "too_many_accounts")
+    assert "unique-secret-77" not in users_file.read_text()
+
+
+def test_two_concurrent_creates_both_survive(team, users):
+    import threading
+    alice = _admin(team)
+    results = {}
+
+    def go(name):
+        results[name] = _create(team, alice, name)[0]
+    threads = [threading.Thread(target=go, args=(n,)) for n in ("carol", "dave", "erin", "frank")]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert set(results.values()) == {201}
+    assert set(json.loads(Path(users["AUTH_USERS_FILE"]).read_text())["users"]) == {"alice", "bob", "carol", "dave", "erin", "frank"}
+
+
+def test_disable_enable_account(team, users):
+    ids = _ids(users)
+    alice = _admin(team)
+    _, bob = team.login(username="bob", password=PW)
+    status, _, body = team.req("POST", "/api/auth/tokens", {"scope": "read"}, cookie=bob)
+    token = json.loads(body)["token"]
+    bearer = {"Authorization": f"Bearer {token}", "X-Original-URI": "/api/core/views/tree", "X-Original-Method": "GET"}
+    assert team.req("GET", "/api/auth/verify", headers=bearer)[0] == 204
+    assert _verify(team, bob)[0] == 204
+    for _ in range(2):  # 幂等
+        assert team.req("POST", ACCOUNTS_URL + "/disable", {"user": ids["bob"]}, cookie=alice)[0] == 204
+    assert _verify(team, bob)[0] == 401  # 老会话
+    assert team.req("GET", "/api/auth/verify", headers=bearer)[0] == 401  # 它的设备令牌
+    assert team.req("GET", "/api/auth/me", cookie=bob)[0] == 401
+    assert team.login(username="bob", password=PW)[0] == 401  # 登录与口令错同一个回答
+    status, _, body = team.req("GET", "/api/auth/team", cookie=alice)
+    assert json.loads(body)["members"] == [{"id": ids["bob"], "name": "bob", "disabled": True}]
+    # 管理员仍能看它
+    status, h, _ = team.req("POST", "/api/auth/team/view", {"user": ids["bob"]}, cookie=alice)
+    assert status == 204
+    both = f"{alice}; {h['Set-Cookie'].split(';')[0]}"
+    assert _verify(team, both)[1].get("X-Nexus-Tenant") == ids["bob"]
+    for _ in range(2):
+        assert team.req("POST", ACCOUNTS_URL + "/enable", {"user": ids["bob"]}, cookie=alice)[0] == 204
+    assert _verify(team, bob)[0] == 204  # 没有到期的会话与令牌都恢复
+    assert team.req("GET", "/api/auth/verify", headers=bearer)[0] == 204
+    assert team.login(username="bob", password=PW)[0] == 204
+    assert "disabled" not in json.loads(Path(users["AUTH_USERS_FILE"]).read_text())["users"]["bob"]
+
+
+def test_disable_error_codes(team, users):
+    ids = _ids(users)
+    alice = _admin(team)
+    assert _err(team.req("POST", ACCOUNTS_URL + "/disable", {"user": ids["alice"]}, cookie=alice)) == (409, "cannot_disable_self")
+    for path in ("/disable", "/enable"):
+        for bad in ("u_nobody", None, 7, ["x"]):
+            assert _err(team.req("POST", ACCOUNTS_URL + path, {"user": bad}, cookie=alice)) == (404, "no_such_member")
+    assert team.req("POST", ACCOUNTS_URL + "/enable", {"user": ids["alice"]}, cookie=alice)[0] == 204
+
+
+def test_disabled_login_counts_toward_throttle(team, users):
+    ids = _ids(users)
+    alice = _admin(team)
+    team.req("POST", ACCOUNTS_URL + "/disable", {"user": ids["bob"]}, cookie=alice)
+    codes = [team.login(username="bob", password=PW)[0] for _ in range(11)]
+    assert codes[:10] == [401] * 10 and codes[10] == 429
+
+
+def test_admin_resets_member_password(team, users):
+    ids = _ids(users)
+    alice = _admin(team)
+    _, bob = team.login(username="bob", password=PW)
+    token = json.loads(team.req("POST", "/api/auth/tokens", {"scope": "read"}, cookie=bob)[2])["token"]
+    bearer = {"Authorization": f"Bearer {token}", "X-Original-URI": "/api/core/views/tree", "X-Original-Method": "GET"}
+    path = ACCOUNTS_URL + "/password"
+    assert _err(team.req("POST", path, {"user": ids["alice"], "password": "whatever-123"}, cookie=alice)) == (409, "use_own_password_change")
+    assert _err(team.req("POST", path, {"user": "u_nobody", "password": "whatever-123"}, cookie=alice)) == (404, "no_such_member")
+    assert _err(team.req("POST", path, {"user": ids["bob"], "password": "short"}, cookie=alice)) == (422, "weak_password")
+    assert team.req("POST", path, {"user": ids["bob"], "password": "reset-pass-9"}, cookie=alice)[0] == 204
+    assert _verify(team, bob)[0] == 401  # 本进程立刻刷新：会话与令牌都死
+    assert team.req("GET", "/api/auth/verify", headers=bearer)[0] == 401
+    assert team.login(username="bob", password=PW)[0] == 401
+    assert team.login(username="bob", password="reset-pass-9")[0] == 204
+
+
+def test_own_password_change(team, users):
+    path = "/api/auth/password"
+    alice = _admin(team)
+    _, bob = team.login(username="bob", password=PW)
+    assert _err(team.req("POST", path, {"old": PW, "new": "brand-new-pass"})) == (401, "not_logged_in")
+    assert _raw_post(team, path, "{}", cookie=bob, ctype="text/plain")[0] == 415
+    assert _err(team.req("POST", path, {"old": "nope-nope-1", "new": "brand-new-pass"}, cookie=bob)) == (403, "wrong_password")
+    assert _err(team.req("POST", path, {"old": PW, "new": "short"}, cookie=bob)) == (422, "weak_password")
+    assert _err(team.req("POST", path, {"old": 5, "new": "brand-new-pass"}, cookie=bob)) == (403, "wrong_password")
+    status, h, body = team.req("POST", path, {"old": PW, "new": "brand-new-pass"}, cookie=bob)
+    assert (status, body) == (204, b"")
+    assert h["Set-Cookie"].startswith("cockpit_session=;") and "Max-Age=0" in h["Set-Cookie"]
+    assert _verify(team, bob)[0] == 401  # 旧会话死
+    assert team.login(username="bob", password=PW)[0] == 401
+    assert team.login(username="bob", password="brand-new-pass")[0] == 204
+    # 管理员（开了团队功能）改自己的密码：两条 cookie 都清
+    status, h, _ = team.req("POST", path, {"old": PW, "new": "alice-new-pass"}, cookie=alice)
+    assert status == 204 and h["Set-Cookie"].startswith("cockpit_session=;")
+    status, _, _ = team.req("GET", "/api/auth/team", cookie=alice)
+    assert status == 401
+
+
+def test_own_password_wrong_old_counts_toward_throttle(team, users):
+    _, bob = team.login(username="bob", password=PW)
+    codes = [team.req("POST", "/api/auth/password", {"old": "nope-nope-1", "new": "brand-new-pass"}, cookie=bob)[0]
+             for _ in range(11)]
+    assert codes[:10] == [403] * 10 and codes[10] == 429
+    # 限次先于验密码：超限后连对的旧密码也是 429
+    assert team.req("POST", "/api/auth/password", {"old": PW, "new": "brand-new-pass"}, cookie=bob)[0] == 429
+    assert team.login(username="bob", password=PW)[0] == 429  # 与登录共用额度
+
+
+def test_own_password_shared_identity_has_no_account(tmp_path, users):
+    s = Stub({**users, "AUTH_PASSWORD": PW, "AUTH_TEAM_ADMINS": "alice"})
+    try:
+        _, cookie = s.login(password=PW)
+        assert _err(s.req("POST", "/api/auth/password", {"old": PW, "new": "brand-new-pass"}, cookie=cookie)) == (403, "no_account")
+        assert _err(s.req("POST", ACCOUNTS_URL, {"name": "x1", "password": "brand-new-pass"}, cookie=cookie)) == (403, "not_team_admin")
+    finally:
+        s.stop()
+
+
+def test_feature_off_only_own_password_is_new(stub, users):
+    ids = _ids(users)
+    _, alice = stub.login(username="alice", password=PW)
+    for path in ADMIN_ENDPOINTS:
+        assert _err(stub.req("POST", path, {"name": "carol", "password": "carol-pass-1", "user": ids["bob"]},
+                             cookie=alice)) == (403, "not_team_admin")
+    assert "carol" not in json.loads(Path(users["AUTH_USERS_FILE"]).read_text())["users"]
+    # 登录、登出的 Set-Cookie 与以前一样只有一条
+    status, h, _ = stub.req("POST", "/api/auth/logout")
+    assert status == 204 and h["Set-Cookie"].count("cockpit_session") == 1
+    status, h, _ = stub.req("POST", "/api/auth/password", {"old": PW, "new": "brand-new-pass"}, cookie=alice)
+    assert status == 204 and "cockpit_session_view" not in h["Set-Cookie"]
+
+
+def test_no_accounts_file_means_no_admin_and_no_account(tmp_path):
+    s = Stub({"AUTH_PASSWORD": PW, "AUTH_TEAM_ADMINS": "alice"})
+    try:
+        _, cookie = s.login(password=PW)
+        for path in ADMIN_ENDPOINTS:
+            assert _err(s.req("POST", path, {}, cookie=cookie)) == (403, "not_team_admin")
+        assert _err(s.req("POST", "/api/auth/password", {"old": PW, "new": "brand-new-pass"}, cookie=cookie)) == (403, "no_account")
+    finally:
+        s.stop()
+
+
+def test_cli_disable_enable_users(users):
+    assert _cli(users, "users").stdout.splitlines()[0].split("\t")[0] == "alice"
+    assert all(len(line.split("\t")) == 2 for line in _cli(users, "users").stdout.splitlines())
+    assert _cli(users, "disable", "bob").returncode == 0
+    rows = {l.split("\t")[0]: l.split("\t") for l in _cli(users, "users").stdout.splitlines()}
+    assert rows["bob"][2] == "disabled" and len(rows["alice"]) == 2
+    assert _cli(users, "enable", "bob").returncode == 0
+    assert all(len(l.split("\t")) == 2 for l in _cli(users, "users").stdout.splitlines())
+    assert _cli(users, "disable", "nobody").returncode != 0
+
+
+def test_cli_disable_takes_effect_in_running_server(stub, users):
+    _, bob = stub.login(username="bob", password=PW)
+    assert _cli(users, "disable", "bob").returncode == 0
+    time.sleep(2.6)
+    assert _verify(stub, bob)[0] == 401
+    assert stub.login(username="bob", password=PW)[0] == 401

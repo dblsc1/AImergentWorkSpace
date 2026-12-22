@@ -86,7 +86,20 @@
     if (status === 0) return "网络请求失败。";
     return "没成功（HTTP " + status + (code ? "，" + code : "") + "）。";
   }
-  var S = { NEW_DEVICE_DEFAULTS: NEW_DEVICE_DEFAULTS, SCOPE_NAME: SCOPE_NAME, DEFAULTS: DEFAULTS, snippets: snippets, day: day, describe: describe, accountDoc: accountDoc, validate: validate, checkPattern: checkPattern, lines: lines, getPath: getPath, setPath: setPath, withPresence: withPresence, why: why };
+  // 改密码失败的一句话（auth.gate v1.8 POST api/auth/password）
+  function passwordWhy(status, code) {
+    if (status === 403 && code === "wrong_password") return "当前密码不对。";
+    if (status === 422 || code === "weak_password") return "新密码至少 8 位。";
+    if (status === 429) return "试得太多了，稍后再来。";
+    if (status === 401) return "登录已过期，重新登录后再来。";
+    if (status === 0) return "网络请求失败。";
+    return "没成功（HTTP " + status + (code ? "，" + code : "") + "）。";
+  }
+  // me 的回答里有没有账号：共享口令身份回 {id: "u_local", name: "local"}；管理员看着成员时（viewing）也不出密码卡
+  function hasOwnAccount(me) {
+    return !!(me && me.user && !me.viewing && !(me.user.id === "u_local" && me.user.name === "local"));
+  }
+  var S = { passwordWhy: passwordWhy, hasOwnAccount: hasOwnAccount, NEW_DEVICE_DEFAULTS: NEW_DEVICE_DEFAULTS, SCOPE_NAME: SCOPE_NAME, DEFAULTS: DEFAULTS, snippets: snippets, day: day, describe: describe, accountDoc: accountDoc, validate: validate, checkPattern: checkPattern, lines: lines, getPath: getPath, setPath: setPath, withPresence: withPresence, why: why };
   if (typeof module !== "undefined" && module.exports) { module.exports = S; return; }
   window.HexSettingsCard = S;
 
@@ -430,7 +443,30 @@
       });
     }
 
-    root.appendChild(tier);   // 卡的顺序：令牌、AI 权限、活动检测、分类
+    root.appendChild(tier);   // 卡的顺序：令牌、AI 权限、活动检测、分类、密码
+
+    // ── 密码（自己改；密码不存任何地方，每次尝试后清空） ──
+    var pw = el("section", "hp-card hs-card"); pw.dataset.card = "password"; pw.hidden = true;
+    pw.appendChild(el("h3", "", "密码"));
+    var pwForm = el("form", "hs-pwform");
+    function pwInput(label, autocomplete) {
+      var i = el("input", "hs-pwfield"); i.type = "password"; i.autocomplete = autocomplete; i.placeholder = label; i.setAttribute("aria-label", label); i.required = true;
+      pwForm.appendChild(i); return i;
+    }
+    var pwOld = pwInput("当前密码", "current-password"), pwNew = pwInput("新密码", "new-password");
+    var pwGo = el("button", "hs-btn hs-primary", "修改密码"); pwGo.type = "submit"; pwForm.appendChild(pwGo);
+    var pwMsg = msgLine(pw); pw.insertBefore(pwForm, pwMsg);
+    root.appendChild(pw);
+    pwForm.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      var body = { old: pwOld.value, "new": pwNew.value };
+      pwOld.value = ""; pwNew.value = ""; pwGo.disabled = true; say(pwMsg, "");
+      request(AUTH + "password", "POST", body).then(function (r) {
+        body = null; pwGo.disabled = false;
+        if (r.status === 204) { location.href = BASE + "login/"; return; }   // 会话盐换了：重新登录
+        say(pwMsg, passwordWhy(r.status, r.body && r.body.error), true);
+      });
+    });
     return {
       el: root,
       load: function () {
@@ -438,6 +474,7 @@
           if (dead) return;
           // 管理员在看成员时令牌接口按管理员自己的会话答：只藏「Agent 令牌」、不请求它；me 读不到或没有 viewing：照常
           if (!(r.ok && r.body && r.body.viewing)) loadTokens();
+          pw.hidden = !(r.ok && hasOwnAccount(r.body));
           loadAccount(); loadRules(); loadDevices();
         });
       },
