@@ -10,16 +10,23 @@ from test_agent_place import projects  # noqa: F401  (fixture)
 
 @pytest.fixture()
 def clock(monkeypatch):
-    """服务端时钟往后拨：``clock(seconds=600)`` 之后的 start/place/stop 都发生在「开始 + 600 秒」。"""
-    from datetime import timedelta  # noqa: PLC0415
+    """服务端时钟：锚在「本地今天中午」（装好即生效），``clock(seconds=600)`` = 中午 + 600 秒（再加真实流逝）。
 
+    不能锚在真实此刻：这些测试把时钟往后拨半小时，午夜前半小时跑就会跨过本地日界，
+    而 ``views`` 的「今天」用真实时钟（``queries._today``），窗口只到真实今天的午夜，多出来的时间被正确地切掉。"""
+    from datetime import datetime, timedelta, timezone  # noqa: PLC0415
+
+    from app.config import settings  # noqa: PLC0415
     from app.modules.timer import service  # noqa: PLC0415
 
     real = service._now
+    t0 = real()
+    noon = datetime.now(settings.tz).replace(hour=12, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
 
     def shift(seconds):
-        monkeypatch.setattr(service, "_now", lambda: real() + timedelta(seconds=seconds))
+        monkeypatch.setattr(service, "_now", lambda: noon + (real() - t0) + timedelta(seconds=seconds))
 
+    shift(0)
     return shift
 
 

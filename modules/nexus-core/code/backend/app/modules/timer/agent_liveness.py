@@ -12,7 +12,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from . import repo
 
@@ -23,6 +23,9 @@ AGENT_LOST_AFTER_SECONDS = 1800
 #: 声明过心跳的运行的安全上限（7 天）：到了按 ``timeout`` 关（结束 = 开始 + 上限）。须远小于投影的
 #: ``_MAX_SECONDS``（31 天，超了的事件统计里会静默丢掉）。
 AGENT_DECLARED_MAX_SECONDS = 7 * 86400
+#: 本进程的启动时刻（v2.65）。服务端自己停机的那段时间不算心跳静默：失联的参照取 ``max(最后信号, 它)``。
+#: 调用时读，测试可替换。
+BACKEND_STARTED_AT = datetime.now(timezone.utc)
 
 
 def lost_at(run: dict, now: datetime) -> datetime | None:
@@ -30,7 +33,8 @@ def lost_at(run: dict, now: datetime) -> datetime | None:
     if not run.get("heartbeat") or "closing" in run:
         return None
     seen = datetime.fromisoformat(run.get("lastSeenAt") or run["startedAt"])
-    return seen if now - seen > timedelta(seconds=AGENT_LOST_AFTER_SECONDS) else None
+    reference = max(seen, BACKEND_STARTED_AT)  # v2.65：重启后每条运行有完整一个窗口；结束时刻仍回真实的 seen
+    return seen if now - reference > timedelta(seconds=AGENT_LOST_AFTER_SECONDS) else None
 
 
 def mark_expired(run: dict, now: datetime) -> dict | None:

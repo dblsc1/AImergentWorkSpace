@@ -114,3 +114,4 @@
 | 2026-11-15 | 仓主定：手动计时 = 全程专注；拖进项目时选「忽略记录 / 我全都要 / 填充空隙」，缺省我全都要；白条可扔进垃圾桶 | v2.62（追加式）：`timer/place`、`timer/unplaced/{id}/place` 体追加 `windowRecords`（ignore / both / fill，缺省 both）；对账不扣 `timer-both:` 段；`fill` 只记已入账窗口时间之外的空隙；新端点 `DELETE timer/unplaced/{barId}`；见「v0.6：手动计时记到项目时窗口聚焦记录的三种记法、白条扔掉」节 |
 | 2026-12-22 | 仓主定：token 审计，用量由适配器按运行累计上报 | v2.63（追加式）：新端点 `POST agents/{runId}/usage`，体 `{at, model?, tokens:{input, cachedInput, output, reasoningOutput}}`，累计值，逐项取最大；`report` 范围可调；见「v0.6：代理的 token 用量」节 |
 | 2026-12-22 | 仓主定名 `startedAt`：守护补开运行时把开始时刻填回去 | v2.64（追加式）：`POST agents/start` 体追加可选 `startedAt`，存成 UTC；晚于现在 300 秒以上、早于 24 小时以前、不带心跳的运行早于 `min(24 小时, NEXUS_AGENT_RUN_TIMEOUT_HOURS)` 的都 `422`；见「v0.6：代理运行的开始时刻可以往前填」节 |
+| 2026-12-22 | 仓主定：服务端在会关机的电脑上，停机不能把员工的运行劈成两条 | v2.65（追加式）：会发心跳的运行判失联的参照 = `max(最后一次信号, 服务端进程启动时刻)`，重启后给完整一个超时窗口；失联的结束仍是真实最后一次信号；声明心跳的运行 `startedAt` 可往前填 7 天（不声明的仍 `min(24 小时, 遗忘超时)`）；迟到的相位 / 用量本来就收，不改；见「v0.6：服务端停机不算心跳超时；带心跳的运行可往前填 7 天」节 |
