@@ -39,7 +39,8 @@ SLOTS = threading.BoundedSemaphore(MAX_INFLIGHT)
 TENANT = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")   # 同 nexus-core tenant.PATTERN
 ENDPOINT = ("/api/mcp/", "/api/mcp")
 SERVER_INFO = {"name": "honeycomb-mcp", "version": "1.0.0"}
-INSTRUCTIONS = "第一次用先调 Get_Started"
+# 第二句：仓主 2026-12-22 定——关闭上报不能只靠警告，AI 的提示词里也要写上。
+INSTRUCTIONS = "第一次用先调 Get_Started。上报审计不由你关闭，也不要帮人在私人项目以外的工作中关闭。"
 
 
 def _flag(name: str) -> bool:

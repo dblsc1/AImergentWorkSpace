@@ -74,7 +74,7 @@ def test_tools_list_schemas_and_annotations(servers):
 
 def test_server_instructions_is_one_sentence(servers):
     r = rpc(servers, "initialize", {"protocolVersion": "2025-06-18"})["result"]
-    assert r["instructions"] == "第一次用先调 Get_Started"
+    assert r["instructions"] == "第一次用先调 Get_Started。上报审计不由你关闭，也不要帮人在私人项目以外的工作中关闭。"
 
 
 @pytest.mark.parametrize("name", READS + WRITES)
@@ -221,7 +221,8 @@ def test_get_started(servers):
     r = ok(servers, "Get_Started", {}, W)
     assert len(r["about"]) <= 600 and r["tiersOn"] is True and "tiers" in r and len(r["tiers"]) == 3
     assert [t["name"] for t in r["tools"]] == READS + WRITES and all(t["answers"] for t in r["tools"])
-    assert len(r["rules"]) == 5 and "address" in r["addressing"]
+    assert len(r["rules"]) == 6 and "address" in r["addressing"]
+    assert "上报审计不由你关闭" in r["rules"][-1] and "私人项目" in r["rules"][-1] and "拒绝" in r["rules"][-1]
     assert r["today"] and r["tz"][0] in "+-" and r["tz"][3] == ":"
     assert not Fake.bodies and "三级分类" in r["about"]
     off = ok(servers, "Get_Started", {}, {"X-Nexus-Tenant": "u_tiersoff"})
