@@ -64,7 +64,7 @@ if [ -n "${HONEYCOMB_ADMIN_BASE:-}" ]; then
   check "管理端口的 /me 带 port" \
     "$("${C[@]}" -b "$AA" "$ADM/api/auth/me" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["user"]["name"], d["port"])')" "alice admin"
   check "api/auth/team 列出成员" \
-    "$("${C[@]}" -b "$AA" "$ADM/api/auth/team" | python3 -c 'import json,sys; print([m["name"] for m in json.load(sys.stdin)["members"]])')" "['bob', 'carol']"
+    "$("${C[@]}" -b "$AA" "$ADM/api/auth/team" | python3 -c 'import json,sys; print(sorted(m["name"] for m in json.load(sys.stdin)["members"]))')" "['bob', 'carol']"
   BOB_ID=$("${C[@]}" -b "$AA" "$ADM/api/auth/team" | python3 -c 'import json,sys; print([m["id"] for m in json.load(sys.stdin)["members"] if m["name"]=="bob"][0])')
   check "alice 开始看 bob" "$(code -b "$AA" -c "$AA" -X POST -H 'Content-Type: application/json' -d "{\"user\":\"$BOB_ID\"}" "$ADM/api/auth/team/view")" 204
   check "管理端口上读 bob 的数据" "$(code -b "$AA" "$ADM/api/core/views/tree")" 200
@@ -74,12 +74,12 @@ if [ -n "${HONEYCOMB_ADMIN_BASE:-}" ]; then
   check "管理端口上没有 api/auth/tokens（404）" "$(code -b "$AA" "$ADM/api/auth/tokens")" 404
   check "alice 的管理端口会话开不了员工端口的数据" "$(code -b "$AA" "$BASE/api/core/views/tree")" 302
 
-  BOB_TOKEN=$("${C[@]}" -b "$BB" -X POST -H 'Content-Type: application/json' -d '{"label":"ci-port"}' "$BASE/api/auth/tokens" \
+  BOB_TOKEN=$("${C[@]}" -b "$BB" -X POST -H 'Content-Type: application/json' -d '{"scope":"read","name":"ci-port"}' "$BASE/api/auth/tokens" \
     | python3 -c 'import json,sys; print(json.load(sys.stdin).get("token",""))' 2>/dev/null || true)
-  if [ -n "$BOB_TOKEN" ]; then  # 没设 AUTH_SECRET 就发不出令牌：跳过
-    check "bob 的设备令牌在员工端口能用" "$(code -H "Authorization: Bearer $BOB_TOKEN" "$BASE/api/core/views/tree")" 200
-    check "bob 的设备令牌在管理端口被拒" "$(code -H "Authorization: Bearer $BOB_TOKEN" "$ADM/api/core/views/tree")" 302
-  fi
+  # 这个 job 设了 AUTH_SECRET，发不出令牌就是坏了：不跳过
+  check "bob 发得出设备令牌" "$([ -n "$BOB_TOKEN" ] && echo yes || echo no)" yes
+  check "bob 的设备令牌在员工端口能用" "$(code -H "Authorization: Bearer $BOB_TOKEN" "$BASE/api/core/views/tree")" 200
+  check "bob 的设备令牌在管理端口被拒" "$(code -H "Authorization: Bearer $BOB_TOKEN" "$ADM/api/core/views/tree")" 302
 fi
 
 [ "$fail" = 0 ] && echo "✅ 多账号全部通过" || { echo "❌ 有失败"; exit 1; }
