@@ -5118,6 +5118,7 @@ v2.13「窗口 ↔ 代理会话」的「归一化」对**窗口标题**（给了
   - `clientKey`：1–128 个码点，这台机器的不透明 id（与「私人用量」里用的是同一个）；
   - 同一个 `(clientKey, path)` 已经有：`pending` / `approved` 的原样回 `200`；`rejected` / `withdrawn` 的回到 `pending`（`requestedAt` 更新、`decidedAt` 清空）回 `200`；没有的新建回 `201`。响应体是那一项；
   - 一个租户不是 `withdrawn` 的最多 50 项，超了 `422`。
+  - 连同已撤回的，一个租户总共最多 200 项：再申请**新的**一项 `422`（已有的那些重新申请不受此限）。
 - `POST /api/core/agents/private-folders/withdraw`，体 `{"id"}`——员工撤回，**只在员工一边**：变成 `withdrawn`，回 `200` 那一项；不认识的 `id` `404`。
 - `POST /api/core/agents/private-folders/decision`，体 `{"id", "decision": "approved" | "rejected"}`——**只在管理端口**：`pending` / `approved` / `rejected` 的改成所给的值、`decidedAt` 记当下，回 `200` 那一项（同一个决定再来一次结果相同）；`withdrawn` 的 `409`；不认识的 `id` `404`。
 - `PUT /api/core/agents/private-folders/allowed`，体 `{"allowed": <严格布尔>}`——**只在管理端口**：回 `200 {"allowed"}`。关掉不动清单，只是清单里的都不再算数。
@@ -5134,7 +5135,16 @@ v2.13「窗口 ↔ 代理会话」的「归一化」对**窗口标题**（给了
 
 ### 导出、导入与清空
 
-三个集合都随 `export` / `import` / 清空走，办法同其它按租户的集合。
+三个集合都随 `export` 与清空走。导出多三个键：`privateFolderSwitch`、`privateFolders`、`privateUsage`（空的不出）。
+
+导入（快照恢复，`POST restore`）——**批准只能来自管理员，快照里写的不算**：
+
+- 从管理端口来的：照快照原样恢复。
+- 别处来的（员工一边、单端口的组装）：开关不恢复（仍是没有 = 不允许）；清单里 `pending` / `approved` / `rejected` 的一律恢复成 `pending`、`decidedAt` 置空，`withdrawn` 的照旧；`privateUsage` 不恢复。
+- 这个租户在三个集合里已经有任何一条记录：整次恢复 `409`，一个字不写（同「只往空实例恢复」的规矩），已有的开关不会被覆盖。
+- 快照里的清单超过 200 项 `400`。
+
+写入的那几个端点（申请、撤回、决定、开关、报用量）先看请求在哪一边、再看体：从不该来的那一边来的一律 `403`，不管体写得对不对。
 
 ## 变更记录
 
