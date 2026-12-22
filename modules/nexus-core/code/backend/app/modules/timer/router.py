@@ -231,6 +231,12 @@ class AgentStartIn(BaseModel):
     clientKey: str | None = Field(default=None, min_length=1, max_length=128)
     heartbeat: bool = False  # v2.18：true = 这个适配器会发心跳，运行受活性规则管（契约「心跳与失联」）
     beatSource: BeatSource | None = None  # v2.18：选填
+    startedAt: str | None = Field(default=None, max_length=64)  # v2.64：这条运行真正开始的时刻（带偏移）；不给 = 此刻
+
+    @field_validator("startedAt")
+    @classmethod
+    def _started_with_offset(cls, v: str | None) -> str | None:
+        return v if v is None else _moment_with_offset(v, "startedAt")
 
 
 class AgentStartOut(BaseModel):
@@ -263,6 +269,7 @@ def agent_start(body: AgentStartIn, response: Response) -> dict:
         body.taskId, body.agent, body.tool, body.model,
         phase=body.phase, label=body.label, match=body.match, client_key=body.clientKey,
         project_id=body.projectId, heartbeat=body.heartbeat, beat_source=body.beatSource,
+        started_at=body.startedAt,
     )
     if not created:
         response.status_code = 200
@@ -320,14 +327,14 @@ def agent_place_rule_delete(agent: str) -> Response:
     return Response(status_code=204)
 
 
-def _moment_with_offset(v: str) -> str:
-    """``at``：合法 ISO8601 且带时区偏移（相位 v2.4、用量 v2.63 共用）。"""
+def _moment_with_offset(v: str, name: str = "at") -> str:
+    """时刻字段：合法 ISO8601 且带时区偏移（相位 v2.4、用量 v2.63 的 ``at``，v2.64 的 ``startedAt`` 共用）。"""
     try:
         parsed = datetime.fromisoformat(v)
     except ValueError as exc:
-        raise ValueError(f"at 不是合法 ISO8601：{v!r}") from exc
+        raise ValueError(f"{name} 不是合法 ISO8601：{v!r}") from exc
     if parsed.tzinfo is None:
-        raise ValueError(f"at 缺少时区偏移：{v!r}")
+        raise ValueError(f"{name} 缺少时区偏移：{v!r}")
     return v
 
 
