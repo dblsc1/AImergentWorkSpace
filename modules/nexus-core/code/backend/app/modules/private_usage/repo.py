@@ -48,6 +48,10 @@ def list_all(user: str) -> list[dict]:
     return list(_col().find({"user": user}, {"_id": 0, "user": 0}).sort([("date", 1), ("clientKey", 1)]))
 
 
+def has_any(user: str) -> bool:
+    return _col().count_documents({"user": user}, limit=1) > 0
+
+
 def restore_all(user: str, rows: list[dict]) -> None:
     if rows:
         _col().insert_many([{**r, "user": user} for r in rows])

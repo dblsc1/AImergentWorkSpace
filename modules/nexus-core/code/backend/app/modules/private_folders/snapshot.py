@@ -10,7 +10,7 @@ from datetime import datetime
 from ...tenant import current as current_tenant
 from ..planner.errors import InvalidInputError
 from . import paths, repo
-from .service import MAX_FOLDERS
+from .service import MAX_FOLDERS, MAX_FOLDERS_EVER
 
 STATUSES = ("pending", "approved", "rejected", "withdrawn")
 
@@ -49,9 +49,20 @@ def check(raw_switch: object, raw_folders: list) -> tuple[dict | None, list[dict
     folders = [_check_folder(i, row) for i, row in enumerate(raw_folders)]
     if len({f["id"] for f in folders}) != len(folders) or len({(f["clientKey"], f["path"]) for f in folders}) != len(folders):
         raise InvalidInputError("privateFolders 里 id 或 (clientKey, path) 重复")
+    if len(folders) > MAX_FOLDERS_EVER:
+        raise InvalidInputError(f"privateFolders 超过 {MAX_FOLDERS_EVER} 项")
     if sum(f["status"] != "withdrawn" for f in folders) > MAX_FOLDERS:
         raise InvalidInputError(f"privateFolders 里不是 withdrawn 的超过 {MAX_FOLDERS} 项")
     return switch, folders
+
+
+def demote(folders: list[dict]) -> list[dict]:
+    """员工一边恢复：批准不是员工能带进来的东西，一律回到待批（withdrawn 不动）。"""
+    return [f if f["status"] == "withdrawn" else {**f, "status": "pending", "decidedAt": None} for f in folders]
+
+
+def has_any() -> bool:
+    return repo.has_any(current_tenant())
 
 
 def restore(switch: dict | None, folders: list[dict]) -> None:

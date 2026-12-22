@@ -1,6 +1,7 @@
 """私人文件夹清单的规则（契约 v2.66）：谁能做什么、状态怎么走、什么算数。
 
 管理端口只信 ``scope.caller().admin_port``（网关的 ``X-Nexus-Port``）。每个入口先判端口、再判别的，全部拒绝都是 403。
+只增不删：新建第 201 项（撤回的也算）→ 422，已有的再申请不受限。
 并发：同一个 (clientKey, path) 靠唯一索引收成一项；「最多 50 项」是先数后写，并发下可能多出一两项，不加锁。
 """
 
@@ -15,6 +16,8 @@ from ..planner.errors import ForbiddenError, HasChildrenError, NotFoundError, Un
 from . import paths, repo
 
 MAX_FOLDERS = 50
+#: 撤回的也算在内的硬上限：撤回的永不删除，没有它清单可以无限涨
+MAX_FOLDERS_EVER = 200
 #: 并发里见了 reopen 落空后最多回头看几次（每次都是别的请求刚改了它）
 _RETRIES = 3
 
@@ -72,6 +75,8 @@ def request_folder(path: str, client_key: str) -> tuple[dict, bool]:
         found = repo.find_by_key_path(user, client_key, path)
         if found is None:
             _check_room(user)
+            if repo.count_all(user) >= MAX_FOLDERS_EVER:
+                raise UnprocessableError(f"一个账号最多 {MAX_FOLDERS_EVER} 个文件夹记录（撤回的也算）")
             doc = {"id": uuid4().hex, "path": path, "clientKey": client_key, "status": "pending",
                    "requestedAt": _now(), "decidedAt": None}
             if repo.insert_pending(user, doc):

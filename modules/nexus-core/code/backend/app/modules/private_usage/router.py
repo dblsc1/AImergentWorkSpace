@@ -6,10 +6,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..timer.router import TokenCounts
+from ..private_folders.service import require_employee_side
 from . import service
 
 PATH = "/agents/private-usage"
@@ -26,7 +27,7 @@ class PrivateUsageIn(BaseModel):
     tokens: TokenCounts | None = None
 
 
-@router.post(PATH)
+@router.post(PATH, dependencies=[Depends(require_employee_side)])
 def report_private_usage(body: PrivateUsageIn) -> dict:
     tokens = body.tokens.model_dump() if body.tokens else dict.fromkeys(service.repo.TOKEN_FIELDS, 0)
     return service.report(body.date, body.clientKey, tokens)

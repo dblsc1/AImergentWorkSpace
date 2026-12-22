@@ -46,6 +46,15 @@ def find_by_key_path(user: str, client_key: str, path: str) -> dict | None:
     return _cols()[1].find_one({"user": user, "clientKey": client_key, "path": path}, _HIDE)
 
 
+def count_all(user: str) -> int:
+    return _cols()[1].count_documents({"user": user})
+
+
+def has_any(user: str) -> bool:
+    switches, folders = _cols()
+    return switches.count_documents({"user": user}, limit=1) > 0 or folders.count_documents({"user": user}, limit=1) > 0
+
+
 def count_not_withdrawn(user: str) -> int:
     return _cols()[1].count_documents({"user": user, "status": {"$ne": "withdrawn"}})
 

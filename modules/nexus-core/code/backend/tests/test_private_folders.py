@@ -223,3 +223,18 @@ def test_fifty_entries_limit_withdrawn_do_not_count(client):
     decide(client, ids[1], "rejected")
     assert ask(client, "/p1", expect=200)["status"] == "pending"  # rejected 本来就占着位置，回 pending 不超
     assert len(listing(client)["folders"]) == 51
+
+
+def test_hard_cap_of_200_entries_counts_withdrawn_and_never_blocks_existing(client):
+    from app.repo import get_db  # noqa: PLC0415
+
+    allow(client)
+    first = ask(client, "/p0")
+    withdraw(client, first["id"])
+    docs = [{"user": "ch_aaaa", "id": f"x{i}", "path": f"/x{i}", "clientKey": "m1", "status": "withdrawn",
+             "requestedAt": "2026-01-01T00:00:00+00:00", "decidedAt": None} for i in range(199)]
+    get_db()["agent_private_folders"].insert_many(docs)  # 共 200 项，全是撤回的（不占 50 的位置）
+    ask(client, "/new", expect=422)  # 第 201 个新建
+    assert ask(client, "/p0", expect=200)["status"] == "pending"  # 已有的照常（撤回的重新申请）
+    ask(client, "/p0", expect=200)
+    ask(client, "/new", tenant={"X-Nexus-Tenant": "ch_bbbb"}, expect=403)  # 别的租户不受影响（它没开关）

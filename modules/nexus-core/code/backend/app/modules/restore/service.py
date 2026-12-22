@@ -23,6 +23,7 @@ import json
 from datetime import datetime
 from typing import Any
 
+from ...scope import caller
 from ..activity import live_ask
 from ..events import service as events_service
 from ..planner import service as planner_service
@@ -164,6 +165,7 @@ def _ensure_empty() -> None:
         "tasks": len(planner_service.list_tasks()),
         "events": len(events_service.iter_all_events()),
     }
+    counts["private（开关 / 清单 / 用量）"] = int(private_folders_snapshot.has_any() or private_usage_snapshot.has_any())
     if any(counts.values()):
         raise NotEmptyError(
             f"目标实例不是空库（{', '.join(f'{k} {v}' for k, v in counts.items())}）——"
@@ -185,6 +187,9 @@ def restore(
     private_switch, private_folders = private_folders_snapshot.check(snapshot.get("privateFolderSwitch"), snapshot.get("privateFolders") or [])
     private_usage = private_usage_snapshot.check(snapshot.get("privateUsage") or [])
     _ensure_empty()
+    if not caller().admin_port:
+        # 批准只有管理端口给得了：员工一边恢复，开关不恢复、清单回到待批、用量不收（用量只在批准之下才收）
+        private_switch, private_folders, private_usage = None, private_folders_snapshot.demote(private_folders), []
 
     expected = _checksum(snapshot)
     summary = {name: len(snapshot[name]) for name in (*TYPES, "events")}

@@ -164,9 +164,9 @@ def test_export_wipe_restore_keeps_switch_folders_and_usage(client):
     for name in ("agent_private_usage", "agent_private_folders", "agent_private_folder_switches"):
         get_db()[name].delete_many({})
     assert listing(client)["folders"] == []
-    dry = client.post("/api/core/restore", json=snapshot, params={"dryRun": "true"}, headers=A)
+    dry = client.post("/api/core/restore", json=snapshot, params={"dryRun": "true"}, headers={**A, **ADMIN})
     assert dry.status_code == 200, dry.text
-    done = client.post("/api/core/restore", json=snapshot, params={"dryRun": "false", "checksum": dry.json()["checksum"]}, headers=A)
+    done = client.post("/api/core/restore", json=snapshot, params={"dryRun": "false", "checksum": dry.json()["checksum"]}, headers={**A, **ADMIN})
     assert done.status_code == 200, done.text
     again = client.get("/api/core/export", headers=A).json()
     assert {k: again[k] for k in ("privateFolderSwitch", "privateFolders", "privateUsage")} == \
@@ -191,3 +191,15 @@ def test_restore_rejects_a_bad_private_section_and_writes_nothing(client, patch)
     resp = client.post("/api/core/restore", json=snapshot, params={"dryRun": "true"})
     assert resp.status_code == 400, resp.text
     assert get_db()["agent_private_folders"].count_documents({}) == 0
+
+
+def test_side_check_wins_over_body_validation(client):
+    """从错的一边试探：体再歪也是 403，不泄漏体的格式。"""
+    allow(client)
+    admin = {**A, **ADMIN}
+    for url, method, headers in [(URL, "post", admin), (f"{URL}/withdraw", "post", admin),
+                                 (f"{URL}/decision", "post", A), (f"{URL}/allowed", "put", A),
+                                 ("/api/core/agents/private-usage", "post", admin)]:
+        for body in ({}, {"x": 1}, {"id": 5}, {"allowed": "x", "path": None}):
+            assert getattr(client, method)(url, json=body, headers=headers).status_code == 403, (url, body)
+    assert client.post(URL, json={}, headers=A).status_code == 422  # 对的一边仍然是 422

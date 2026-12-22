@@ -35,5 +35,9 @@ def check(raw_rows: list) -> list[dict]:
     return rows
 
 
+def has_any() -> bool:
+    return repo.has_any(current_tenant())
+
+
 def restore(rows: list[dict]) -> None:
     repo.restore_all(current_tenant(), rows)

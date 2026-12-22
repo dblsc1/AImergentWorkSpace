@@ -1,5 +1,7 @@
 """HTTP 层（v2.66 私人文件夹清单）：路径、入参。**不许有业务判断。**
 
+哪一边能调（管理端口 / 员工一边）用依赖挡在请求体校验之前：从错的一边试探的人拿不到体的格式。
+
 自成一个路由、带完整前缀（同 ``private_usage``）；范围由 ``app/scope.py`` 的放行表挡：这些路径不在上报面里。
 """
 
@@ -7,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from . import service
@@ -45,23 +47,23 @@ def read_private_folders() -> dict:
     return service.read()
 
 
-@router.post(PATH)
+@router.post(PATH, dependencies=[Depends(service.require_employee_side)])
 def request_private_folder(body: FolderRequestIn, response: Response) -> dict:
     folder, created = service.request_folder(body.path, body.clientKey)
     response.status_code = 201 if created else 200
     return folder
 
 
-@router.post(f"{PATH}/withdraw")
+@router.post(f"{PATH}/withdraw", dependencies=[Depends(service.require_employee_side)])
 def withdraw_private_folder(body: FolderWithdrawIn) -> dict:
     return service.withdraw(body.id)
 
 
-@router.post(f"{PATH}/decision")
+@router.post(f"{PATH}/decision", dependencies=[Depends(service.require_admin_port)])
 def decide_private_folder(body: FolderDecisionIn) -> dict:
     return service.decide(body.id, body.decision)
 
 
-@router.put(f"{PATH}/allowed")
+@router.put(f"{PATH}/allowed", dependencies=[Depends(service.require_admin_port)])
 def allow_private_folders(body: FoldersAllowedIn) -> dict:
     return service.set_allowed(body.allowed)
