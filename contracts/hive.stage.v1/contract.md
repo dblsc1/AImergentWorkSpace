@@ -687,3 +687,9 @@ provides:
 2. 页头小字（「十七」）：窗口里有运行报过用量时，句末多一段合计——Agent 页「，token 1.2M」，混合页「 · token 1.2M」。合计 = 列出的运行各自的 输入 + 输出 之和（缓存与推理是其中的一部分，不另加）。一条都没报过时句子与以前逐字相同。
 3. 数字写法：不到 1000 原样；1000 起写 `k`（不到 10 万留一位小数）；100 万起写 `M`（不到 1000 万留两位小数，再往上一位）。
 4. 合计按整条运行算，不按窗口裁：一条跨了几天的运行，它的累计值整个算进去。
+5. **取代「四·1」预留的形状**（仓主 2026-12-22：「token用今天的版本」）。「四·1」在 2026-11-07 预留的是 `{at, inputTokens, outputTokens, cacheTokens?, costMicros?, currency?}`、MCP 工具 `report_agent_usage`、事件类型 `agent.usage`，并写了「不另起名字」。实现时改成：
+   - HTTP 的请求体按 `contracts/agent.lane.v1`「用量」：`{at, model?, tokens: {input, cachedInput, output, reasoningOutput}}`，推理单列一项，本版不带费用；
+   - 用量跟着运行走：在跑时记在运行上，结束时随 `agent.run.completed` 落账，不另发 `agent.usage` 事件；
+   - MCP 工具 `report_agent_usage` 本版不做；
+   - 「四」里「完成记录」右半边「token 花费」那一格本版仍显示「—」，用量先在 Agent 页显示（本节 1、2）。
+   「四·1」的原文留着不改，以本条为准。

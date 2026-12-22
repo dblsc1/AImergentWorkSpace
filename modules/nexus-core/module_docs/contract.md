@@ -5075,6 +5075,7 @@ v2.13「窗口 ↔ 代理会话」的「归一化」对**窗口标题**（给了
 - 读端：`GET views/time-lanes` 的 `agents[]` 每条追加 `model`（运行的模型，可为 `null`）与 `tokens`（`{input, cachedInput, output, reasoningOutput}`；没报过为 `null`）。在跑与已结束的运行都有。
 - 调用方范围（v2.19）：上报面多这一个 `POST`，`report` 范围与匿名可以调；别的方法、多一个 `/` 照旧 `403`。
 - 用量不进人的时间、不进代理时长；既有端点的既有字段一个不改，不新增集合。按天、按项目的汇总本版不做，数据（各次上报）已经留着。
+- 与 `contracts/hive.stage.v1`「四·1」2026-11-07 预留的形状不同（那里是 `inputTokens` / `outputTokens` / `cacheTokens` / `costMicros` / `currency`，另有 MCP 工具与 `agent.usage` 事件）：仓主 2026-12-22 定用本节的形状，差别记在 `hive.stage.v1`「三十七」5。
 
 ## 变更记录
 
