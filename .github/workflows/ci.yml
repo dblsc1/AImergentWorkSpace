@@ -478,7 +478,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HONEYCOMB_NO_PULL: '1'
-      HONEYCOMB_SMOKE_ADMIN_BASE: http://127.0.0.1:8831   # smoke.sh 核对管理端口（第二份装在 8832，见下）
+      HONEYCOMB_SMOKE_ADMIN_BASE: http://127.0.0.1:8831   # smoke.sh 核对管理端口（第二份不指定，安装脚本自己挑到 8832，见下）
     steps:
       - uses: actions/checkout@v7
       - name: 构建镜像（与 release.yml 同样五张，只构建本机架构）
@@ -535,7 +535,7 @@ jobs:
         # v0.2.5 在 Windows 实测：项目名写死 honeycomb，第二份把第一份的 web / auth
         # 重建成自己的口令和端口、两份共用数据卷。第二份必须自动另起项目名。
         run: |
-          export HONEYCOMB_ASSETS="$RUNNER_TEMP/assets" HONEYCOMB_DIR="$RUNNER_TEMP/sh2/honeycomb" HONEYCOMB_BIND=127.0.0.1:8801 HONEYCOMB_ADMIN_BIND=127.0.0.1:8832
+          export HONEYCOMB_ASSETS="$RUNNER_TEMP/assets" HONEYCOMB_DIR="$RUNNER_TEMP/sh2/honeycomb" HONEYCOMB_BIND=127.0.0.1:8801
           sh "$RUNNER_TEMP/assets/honeycomb-install.sh"
           grep -qx 'HONEYCOMB_PROJECT=honeycomb-2' "$HONEYCOMB_DIR/.env"
           grep -qx 'HONEYCOMB_PROJECT=honeycomb' "$RUNNER_TEMP/sh/honeycomb/.env"

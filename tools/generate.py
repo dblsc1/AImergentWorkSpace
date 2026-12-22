@@ -434,6 +434,8 @@ def _nginx(routes: list[dict], statics: list[dict], gate: bool, sources: list[st
         '    "~^POST:[ \\t]*:/api/core/agents/" $binary_remote_addr;',
         '}',
         'limit_req_zone $honeycomb_anon_key zone=honeycomb_anon:1m rate=120r/m;',
+        '# 生成的组装只有一个端口（gateway.v1 第十三节）：端口标记恒为空，gate.inc 里那行因此什么也不发，同时把客户端自带的清掉。',
+        'map $server_port $honeycomb_port { default ""; }',
         "",
         "server {",
         "    listen 80;",
@@ -575,11 +577,12 @@ def _nginx(routes: list[dict], statics: list[dict], gate: bool, sources: list[st
                 "        proxy_set_header X-Nexus-Scope $honeycomb_scope;",
                 "        proxy_set_header X-Nexus-Anonymous $honeycomb_anonymous;",
                 "        proxy_set_header X-Nexus-Same-Host $honeycomb_same_host;",
+                "        proxy_set_header X-Nexus-Port $honeycomb_port;",
             ]
         else:
             L += ["        proxy_set_header X-Nexus-Tenant \"\";",
                   "        proxy_set_header X-Nexus-Scope \"\";", "        proxy_set_header X-Nexus-Anonymous \"\";",
-                  "        proxy_set_header X-Nexus-Same-Host \"\";"]
+                  "        proxy_set_header X-Nexus-Same-Host \"\";", "        proxy_set_header X-Nexus-Port \"\";"]
         upstream = r.get("upstream", r["prefix"])
         L += [
             f'        set $honeycomb_up_{i} "{r["service"]}:{r["port"]}";',

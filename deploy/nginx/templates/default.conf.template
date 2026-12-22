@@ -18,7 +18,7 @@ limit_req_zone $honeycomb_anon_key zone=honeycomb_anon:1m rate=120r/m;
 
 # 两个入口（gateway.v1 第十三节）：这个请求在哪一边，只由**接受连接的那个监听**定（$server_port 是本机监听端口，
 # 不是 Host 头，客户端改不了）：容器内 81 = 管理端口，80 = 员工端口。写进内部头 X-Nexus-Port，随认证 verify 子请求、
-# api/auth/ 与各上游转发，客户端自带的同名头一律被覆盖。
+# api/auth/ 与各上游转发，客户端自带的同名头一律被覆盖。过门的路由由 gate.inc 带上，不 include 它的转发各自写明。
 map $server_port $honeycomb_port {
     81 admin;
     default employee;
@@ -181,7 +181,6 @@ server {
         proxy_pass http://$honeycomb_core;
         proxy_redirect http://nexus-core:8000/api/core/ ${HONEYCOMB_BASE_PATH}api/core/;
         proxy_set_header Host $host;
-        proxy_set_header X-Nexus-Port $honeycomb_port;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_read_timeout 30s;
     }
@@ -200,7 +199,6 @@ server {
         proxy_pass http://$honeycomb_mcp;
         proxy_redirect http://mcp:8020/api/mcp/ ${HONEYCOMB_BASE_PATH}api/mcp/;
         proxy_set_header Host $host;
-        proxy_set_header X-Nexus-Port $honeycomb_port;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header Cookie "";
         proxy_set_header Authorization "";
@@ -220,7 +218,6 @@ server {
         proxy_pass http://$honeycomb_agent;
         proxy_redirect http://${AGENT_UPSTREAM}/api/agent/ ${HONEYCOMB_BASE_PATH}api/agent/;
         proxy_set_header Host $host;
-        proxy_set_header X-Nexus-Port $honeycomb_port;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header Cookie "";
         proxy_set_header Authorization "";

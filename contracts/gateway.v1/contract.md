@@ -317,10 +317,11 @@ auth.gate v1.4 让设备令牌带范围（`report` / `read` / `write`），并�
 
 - 手写组装 `deploy/nginx/templates/default.conf.template` 与发布版网关镜像（直接用它）带两个监听；两份 compose（`deploy/`、`release/`）给网关多映射一个端口 `"${HONEYCOMB_ADMIN_BIND:-127.0.0.1:8831}:81"`。
 - compose 把 `HONEYCOMB_BIND`、`HONEYCOMB_ADMIN_BIND` 的值原样传给认证服务（`AUTH_EMPLOYEE_BIND`、`AUTH_ADMIN_BIND`），只用来在「登错了端口」的回答里给出端口号。
-- 生成的组装（`install.sh add`）只有一个端口、不发 `X-Nexus-Port`（只把客户端自带的清掉）、还没有 `admin/` 页：认证服务按 v1.8 单端口行为工作。
+- 生成的组装（`install.sh add`）只有一个端口、还没有 `admin/` 页：`$honeycomb_port` 恒为空，`X-Nexus-Port` 不发，客户端自带的在每条转发上都被清掉；认证服务按单端口行为工作。
 - 第七节的子路径部署对两边同样生效。老的 compose（没有映射 `81`）配新网关：管理端口从外面连不上，员工端口照常。
 - 管理端口是白名单：上表之外的路径在选路由之前就回 `404`，不过门。第四节的额外路由只在员工端口上，管理端口对它们回 `404`。
-- 发布版安装脚本第一次装时把 `HONEYCOMB_ADMIN_BIND` 写进 `.env`（缺省 `127.0.0.1:8831`，可用同名环境变量指定）。同一台机器装两份：第二份要用别的端口，升级已有的第二份之前先在它的 `.env` 里加这一行。
+- 发布版安装脚本在 `.env` 里没有 `HONEYCOMB_ADMIN_BIND` 时（第一次装，或从没有管理端口的版本升级）定一个写进去：同名环境变量给了就用它，否则从 `8831` 起取第一个本机容器还没占的端口，绑 `127.0.0.1`。以后沿用 `.env` 里的。
+- `gate.inc` 多一行 `proxy_set_header X-Nexus-Port $honeycomb_port;`：include 它的路由（含第四节的额外路由）转给后端的是网关认定的值，客户端自带的被覆盖。照第四节手写那几行的，要自己加这一行。
 - **取代**：第十一节的页面路由 `team/`（改为本节的 `admin/`，且只在管理端口）。
 
 ## 实现说明（不改接口）

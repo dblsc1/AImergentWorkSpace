@@ -13,7 +13,8 @@
 # 环境变量（都可不设）：
 #   HONEYCOMB_DIR     安装目录，缺省 ./honeycomb
 #   HONEYCOMB_BIND    监听地址，缺省 127.0.0.1:8800（只本机能访问，这是故意的）
-#   HONEYCOMB_ADMIN_BIND 管理端口的监听地址，缺省 127.0.0.1:8831。同一台机器装第二份时要换一个端口
+#   HONEYCOMB_ADMIN_BIND 管理端口的监听地址。缺省 127.0.0.1:8831；本机已有容器占着就依次 8832、8833……
+#                     （第一次装或从没有管理端口的版本升级时定下，写进 .env，以后沿用）
 #   HONEYCOMB_PROJECT compose 项目名。缺省：第一份叫 honeycomb，本机已有同名的就依次
 #                     honeycomb-2、honeycomb-3……（第一次装时定下，写进 .env，升级沿用）
 set -eu
@@ -26,7 +27,6 @@ main() {
   REPO=https://github.com/dblsc1/AImergentWorkSpace
   DIR=${HONEYCOMB_DIR:-./honeycomb}
   BIND=${HONEYCOMB_BIND:-127.0.0.1:8800}
-  ADMIN_BIND=${HONEYCOMB_ADMIN_BIND:-127.0.0.1:8831}
 
   say() { printf '%s\n' "$*"; }
   die() { printf '❌ %s\n' "$*" >&2; exit 1; }
@@ -87,8 +87,6 @@ HONEYCOMB_PASSWORD=$pw
 AUTH_SECRET=$(rand)
 # 只本机能访问。要放到局域网改成 0.0.0.0:8800，但先在前面加 TLS（见 README）。
 HONEYCOMB_BIND=$BIND
-# 管理端口（管理员的 /admin/ 页）。只本机能访问。
-HONEYCOMB_ADMIN_BIND=$ADMIN_BIND
 HONEYCOMB_TZ=Asia/Shanghai
 # 内置 AI 聊天（可选，缺省关）：主路径是用你自己的 AI CLI（见 README「把你的 CLI 接到 HoneyComb」）。
 # 想要页面里自带的聊天：取消下面两行注释、填好下面的模型密钥（缺省 DeepSeek；换模型见 README），再 docker compose up -d。
@@ -104,6 +102,19 @@ EOF
     [ -z "$(tail -c1 .env)" ] || echo >> .env
     printf '%s\n' '# compose 项目名（容器、数据卷的前缀）。别改：改了等于换成一份新的空数据。' \
       "HONEYCOMB_PROJECT=${HONEYCOMB_PROJECT:-honeycomb}" >> .env
+  fi
+  # 管理端口（gateway.v1 第十三节）：.env 里没有就定一个写进去——第一次装，或从没有管理端口的版本升级。
+  # 没指定时从 8831 起找一个本机容器还没占的：同一台机器的另一份 HoneyComb 多半占着 8831，撞了网关起不来，整站打不开。
+  if ! grep -q '^HONEYCOMB_ADMIN_BIND=' .env; then
+    admin_bind=${HONEYCOMB_ADMIN_BIND:-}
+    if [ -z "$admin_bind" ]; then
+      used=$(docker ps --format '{{.Ports}}') || die "查不了 docker 容器列表。"
+      p=8831
+      while printf '%s\n' "$used" | grep -q ":$p->"; do p=$((p + 1)); done
+      admin_bind=127.0.0.1:$p
+    fi
+    [ -z "$(tail -c1 .env)" ] || echo >> .env
+    printf '%s\n' '# 管理端口（管理员的 /admin/ 页）。只本机能访问。' "HONEYCOMB_ADMIN_BIND=$admin_bind" >> .env
   fi
   # v0.4 起内置聊天缺省关（compose profile agent + AGENT_UPSTREAM）。升级时：
   #  1. .env 里一行提到 COMPOSE_PROFILES 的都没有（注释掉的、写空的也算提到——那是用户的决定），

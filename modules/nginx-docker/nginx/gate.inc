@@ -24,3 +24,5 @@ proxy_set_header X-Nexus-Scope $honeycomb_scope;
 proxy_set_header X-Nexus-Anonymous $honeycomb_anonymous;
 # 本机标记（第十节）：网关自己按 TCP 对端算（$honeycomb_same_host 来自启动时生成的 geo），同样覆盖客户端自带的。
 proxy_set_header X-Nexus-Same-Host $honeycomb_same_host;
+# 端口标记（第十三节）：网关按接受连接的监听定（$honeycomb_port 在主配置里；单端口的组装里恒为空，空值的头不转发），同样覆盖客户端自带的。
+proxy_set_header X-Nexus-Port $honeycomb_port;

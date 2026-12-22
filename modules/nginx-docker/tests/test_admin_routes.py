@@ -44,17 +44,23 @@ def test_two_listeners_and_the_side_comes_from_the_listener_not_the_client() -> 
 
 
 def test_port_header_is_set_in_every_location_that_proxies() -> None:
-    header = re.compile(r"proxy_set_header X-Nexus-Port \$honeycomb_port;")
+    """过门的路由由 gate.inc 带上端口头；不 include 它的转发（verify 子请求、api/auth/、__cockpit/current）各自写明。"""
+    header = "proxy_set_header X-Nexus-Port $honeycomb_port;"
+    gate = (ROOT / "modules/nginx-docker/nginx/gate.inc").read_text(encoding="utf-8")
+    assert [l for l in gate.splitlines() if not l.startswith("#")].count(header) == 1
     for base in BASES:
-        seen = []
+        seen, explicit = [], []
         for mod, path, body in _blocks(base):
             if "proxy_pass" not in body:
                 continue
             seen.append(path)
-            assert header.search(body), (base, path)
+            gated = "include /etc/nginx/honeycomb/gate.inc;" in body
+            assert gated != (header in body), (base, path)  # 恰好一处：两处都写会发两遍，都不写客户端自带的就漏过去
+            if not gated:
+                explicit.append(path)
         assert {"/__auth_verify", base + "api/auth/", base + "__cockpit/current", base + "api/core/",
                 base + "api/mcp/", base + "api/agent/"} <= set(seen)
-    assert len(header.findall(_template())) == 6  # 每个转出去的 location 一处；新加了转发的 location 要补
+        assert sorted(explicit) == sorted(["/__auth_verify", base + "api/auth/", base + "__cockpit/current"])
 
 
 @pytest.mark.parametrize("base", BASES)
