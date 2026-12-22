@@ -734,7 +734,7 @@ provides:
 10. **（2026-12-22 追加，仓主定）「设置」分区的最后一张卡「密码」**（消费 `auth.gate.v1` v1.8 的 `POST api/auth/password`）：两个密码框「当前密码」「新密码」，按钮「修改密码」；体 `{old, new}`。`204` 回登录页（`<前缀>login/`，改密码换掉了会话盐，本来就要重登）；失败只写一行短字（`wrong_password`、`weak_password`、`429` 各一句），无论成败都清空两个框。密码不存任何地方（不进 localStorage、sessionStorage、cookie、属性）。管理员看成员时（`me` 带 `viewing`）不出这张卡；`me` 显示没有账号在会话后面（共享口令身份：`user.id` 为 `u_local` 且 `user.name` 为 `local`）时也不出。
 11. **（2026-12-23 追加，仓主：「管理员批准，看完整路径」）「设置」分区多一张卡「私人文件夹」**，排在「分类」后面、「密码」前面。数据 `GET api/core/agents/private-folders`（nexus-core v2.66）。
    - 读不到（老后端）不出这张卡。自己看自己时，`allowed` 为假且清单为空也不出。
-   - 清单每项一行：完整路径（等宽字体，原样 `textContent`，太长就换行，不截断）、状态（待批准 / 已批准 / 已拒绝 / 已撤回）。`allowed` 为假时卡片顶上一行「管理员没有开放私人文件夹」，各项状态照写。
+   - 清单每项一行：完整路径（等宽字体，原样 `textContent`，空格一个不少地显示（`white-space: pre-wrap`），太长就换行，不截断）、状态（待批准 / 已批准 / 已拒绝 / 已撤回）。`allowed` 为假时卡片顶上一行「管理员没有开放私人文件夹」，各项状态照写。
    - 自己看自己：`pending`、`approved` 的项有「撤回」（`POST …/withdraw`，体 `{id}`）。申请不在页面上做：路径在员工自己的电脑上，由适配器的命令提。
    - 管理员看成员时（`me.viewing`）：这张卡总是出。顶上是开关「允许私人文件夹」（`PUT …/allowed`，体 `{allowed}`）；`pending` 的项有「批准」「拒绝」，`approved` 的有「取消批准」（= 拒绝），`rejected` 的有「批准」（`POST …/decision`，体 `{id, decision}`）；没有「撤回」。
    - 请求在途时那个控件不可点；成功后重读清单；失败把服务端 `detail` 原样（`textContent`）写在卡片里，控件退回服务端的样子。

@@ -664,3 +664,26 @@ def test_paths_are_shown_literally_and_in_full_without_widening_the_page(browser
             long_box = st.page.locator(CARD + " .hs-folder-path").nth(1).bounding_box()
             assert long_box["x"] + long_box["width"] <= box["x"] + box["width"] + 1
             assert long_box["height"] > 20      # 换行了，不是被截成一行
+
+
+def test_folder_paths_keep_every_space_the_server_sent(browser, base) -> None:  # noqa: F811  审核 2026-12-23：管理员看到的要和存的一样
+    paths = ["/home/dev/a  b", "/home/dev/a b", "/home/dev/a   已批准"]
+    folders = [{"id": f"f{i}", "path": p, "clientKey": "m1", "status": "pending", "requestedAt": "2026-12-23T00:00:00+00:00", "decidedAt": None}
+               for i, p in enumerate(paths)]
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        _open_folders(st, viewing=True, folders=folders)
+        st.page.wait_for_selector(CARD + ":not([hidden])")
+        assert st.page.locator(CARD + " .hs-folder-path").all_inner_texts() == paths
+
+
+def test_card_stays_with_a_line_when_the_reread_after_a_write_fails(browser, base) -> None:  # noqa: F811  审核 2026-12-23
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        stub = _open_folders(st)
+        st.page.wait_for_selector(CARD + ":not([hidden])")
+        before = _rows(st)
+        stub.status = 500
+        st.page.locator(CARD + " .hs-item").nth(0).locator("button:has-text('撤回')").click()
+        st.page.wait_for_function("() => [...document.querySelectorAll('[data-card=\"private-folders\"] .hs-msg:not([hidden])')].some(e => e.textContent.includes('清单没读到'))")
+        assert st.page.locator(CARD).is_visible() and _rows(st) == before
+        assert st.page.locator(CARD + " .hs-msg:not([hidden])").inner_text() == "清单没读到（HTTP 500）"
+        assert st.page.locator(CARD + " button:disabled").count() == 0

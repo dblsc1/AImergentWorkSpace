@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from ...tenant import current as current_tenant
@@ -13,6 +14,7 @@ from . import paths, repo
 from .service import MAX_FOLDERS, MAX_FOLDERS_EVER
 
 STATUSES = ("pending", "approved", "rejected", "withdrawn")
+_ID = re.compile("[0-9a-f]{1,64}")  # 线上发的是 uuid4().hex
 
 
 def export() -> tuple[dict | None, list[dict]]:
@@ -28,7 +30,8 @@ def _iso(value: object) -> bool:
 
 def _check_folder(i: int, row: object) -> dict:
     ok = isinstance(row, dict) and all(isinstance(row.get(k), str) and row[k] for k in ("id", "path", "clientKey"))
-    ok = ok and row["status"] in STATUSES and len(row["clientKey"]) <= 128 and not paths.has_forbidden_char(row["clientKey"])
+    ok = ok and _ID.fullmatch(row["id"]) is not None and isinstance(row.get("status"), str) and row["status"] in STATUSES
+    ok = ok and len(row["clientKey"]) <= 128 and not paths.has_forbidden_char(row["clientKey"])
     ok = ok and _iso(row.get("requestedAt")) and (row.get("decidedAt") is None or _iso(row["decidedAt"]))
     if ok:
         try:

@@ -149,6 +149,32 @@ def test_path_forbidden_characters_422_anywhere(client, char):
     assert listing(client)["folders"] == []
 
 
+@pytest.mark.parametrize("char", [
+    "\u00ad", "\u061c", "\u180e", "\u200b", "\u200c", "\u200d", "\u2060", "\u2064", "\u206a", "\ufeff", "\ufff9", "\U000e0001", "\U000e0041",  # Cf
+    "\u00a0", "\u1680", "\u2000", "\u200a", "\u202f", "\u205f", "\u3000",  # 普通空格之外的空格
+    "\u034f", "\u115f", "\u1160", "\u2800", "\u3164", "\uffa0", "\ufe00", "\ufe0f", "\U000e0100",  # 显示成空白的
+    "\ue000", "\ufdd0", "\uffff", "\U0001fffe", "\u0378",  # 私用、非字符、未分配
+])
+def test_path_unseen_characters_422(client, char):
+    """管理员照着显示出来的字批准：看不见的、看着像空白的都不收（审核 2026-12-23）。"""
+    allow(client)
+    for raw in (f"/home/a{char}b", f"/home/ab{char}", f"C:\\Work{char}"):
+        ask(client, raw, expect=422)
+    assert listing(client)["folders"] == []
+
+
+@pytest.mark.parametrize("raw", ["/home/diary ", "/home/ diary", "/home/a /b", "C:\\Work \\x", "C:\\ Work", "/home/diary /"])
+def test_path_segment_edge_spaces_422(client, raw):
+    allow(client)
+    ask(client, raw, expect=422)
+
+
+def test_path_ordinary_text_still_passes(client):
+    allow(client)
+    for raw in ("/home/dev/my notes", "C:\\Users\\张三\\私人 项目", "/home/dev/ไทย/ทดสอบ", "/home/dev/tiếng Việt", "/srv/日記/メモ"):
+        assert ask(client, raw)["path"] == raw
+
+
 def test_path_1024_code_points_is_the_limit(client):
     allow(client)
     assert len(ask(client, "/" + "语" * 1023)["path"]) == 1024

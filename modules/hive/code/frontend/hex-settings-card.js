@@ -495,7 +495,9 @@
     function loadFolders() {
       return request(CORE + "agents/private-folders", "GET").then(function (r) {
         if (dead) return;
-        pfBody = folderList(r); pfPaint();
+        var next = folderList(r);
+        if (!next && pfBody) { pfPaint(); say(pfMsg, "清单没读到（HTTP " + (r ? r.status : 0) + "）", true); return; }   // 留着上一份，卡不凭空消失
+        pfBody = next; pfPaint();
       });
     }
     function pfSend(suffix, method, body) {

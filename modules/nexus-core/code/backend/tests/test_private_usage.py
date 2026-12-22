@@ -256,3 +256,26 @@ def test_nothing_about_folders_is_stored_with_the_usage(client, counted):
     _post(client, tokens=_tokens(1, 0, 1, 0))
     docs = list(get_db()["agent_private_usage"].find({}, {"_id": 0}))
     assert docs and all(set(d) <= {"user", "date", "clientKey", *_tokens()} for d in docs)
+
+
+def test_first_write_lost_race_is_retried(client, counted, monkeypatch):
+    """两个请求同时新建同一行：输的那个撞唯一索引，再来一次就落在已有的行上（审核 2026-12-23）。"""
+    from pymongo.errors import DuplicateKeyError  # noqa: PLC0415
+
+    from app.modules.private_usage import repo  # noqa: PLC0415
+
+    real, calls = repo._col(), []
+
+    class LosesOnce:
+        def update_one(self, *args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                raise DuplicateKeyError("dup")
+            return real.update_one(*args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+    monkeypatch.setattr(repo, "_col", lambda: LosesOnce())
+    assert _post(client, tokens=_tokens(3, 0, 1, 0))["tokens"] == _tokens(3, 0, 1, 0)
+    assert len(calls) == 2

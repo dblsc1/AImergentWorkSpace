@@ -26,9 +26,9 @@ def check(raw_rows: list) -> list[dict]:
     for i, row in enumerate(raw_rows):
         ok = isinstance(row, dict) and _valid_day(row.get("date")) and isinstance(row.get("clientKey"), str) \
             and 1 <= len(row["clientKey"]) <= 128 and not paths.has_forbidden_char(row["clientKey"]) \
-            and all(type(row.get(f)) is int and row[f] >= 0 for f in repo.TOKEN_FIELDS)
+            and all(type(row.get(f)) is int and 0 <= row[f] <= 10**15 for f in repo.TOKEN_FIELDS)
         if not ok:
-            raise InvalidInputError(f"privateUsage[{i}] 不合法（date / clientKey / 四个非负整数）")
+            raise InvalidInputError(f"privateUsage[{i}] 不合法（date / clientKey / 四个 0 到 10**15 的整数）")
         rows.append({k: row[k] for k in ("date", "clientKey", *repo.TOKEN_FIELDS)})
     if len({(r["date"], r["clientKey"]) for r in rows}) != len(rows):
         raise InvalidInputError("privateUsage 里 (date, clientKey) 重复")

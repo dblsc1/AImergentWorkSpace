@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import pytest
+
 from _private_folders_common import A, ADMIN, URL, allow, ask, listing
 
 RESTORE = "/api/core/restore"
@@ -85,3 +87,23 @@ def test_restore_over_existing_private_data_is_refused_and_untouched(client):
 def test_restore_over_only_a_switch_or_only_usage_is_refused(client):
     client.put(f"{URL}/allowed", json={"allowed": False}, headers={**A, **ADMIN})
     assert _apply(client, _snapshot(client), A, dry=True).status_code == 409
+
+
+@pytest.mark.parametrize("change", [
+    {"privateFolders": [{k: v for k, v in _row(1, "approved").items() if k != "status"}]},   # 没有 status
+    {"privateFolders": [{**_row(1, "approved"), "status": ["approved"]}]},
+    {"privateFolders": [{**_row(1, "approved"), "id": "f" * 65}]},
+    {"privateFolders": [{**_row(1, "approved"), "id": "not-hex"}]},
+    {"privateFolders": [{**_row(1, "approved"), "path": "/home/a/p1\u200b"}]},
+    {"privateFolders": [{**_row(1, "approved"), "path": "/home/a/p1 "}]},
+    {"privateUsage": [{"date": DAY, "clientKey": "m1", "input": 2**70, "cachedInput": 0, "output": 0, "reasoningOutput": 0}]},
+    {"privateUsage": [{"date": DAY, "clientKey": "m1", "input": 10**15 + 1, "cachedInput": 0, "output": 0, "reasoningOutput": 0}]},
+])
+def test_bad_private_rows_are_400_on_both_sides_and_nothing_is_written(client, change):
+    """审核 2026-12-23：这些以前要到最后写库那一步才炸成 500（前面的已经写了一半）。"""
+    snap = _snapshot(client, **change)
+    for headers in (A, {**A, **ADMIN}):
+        assert _apply(client, snap, headers, dry=True).status_code == 400
+        real = client.post(RESTORE, json=snap, params={"dryRun": "false", "checksum": "x"}, headers=headers)
+        assert real.status_code == 400, real.text
+    assert listing(client) == {"allowed": False, "folders": []} and _usage_tokens(client) == 0

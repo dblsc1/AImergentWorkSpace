@@ -96,6 +96,6 @@
 .hs-item { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .hs-item-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hs-item-meta { color: var(--ink-3); font: var(--fs-sub) var(--font-mono, monospace); }
-.hs-folder-path { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; white-space: normal; font: var(--fs-sub) var(--font-mono, monospace); }
+.hs-folder-path { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; font: var(--fs-sub) var(--font-mono, monospace); }
 .hs-scope { font-size: var(--fs-sub); padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
 .hs-offscreen { position: fixed; left: -9999px; top: 0; }

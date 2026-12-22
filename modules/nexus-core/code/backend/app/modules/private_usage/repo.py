@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from pymongo.errors import DuplicateKeyError
+
 from ...repo import get_db
 from ...tenant import scope
 
@@ -23,7 +25,11 @@ def _col():
 
 
 def raise_to(user: str, date: str, client_key: str, tokens: dict[str, int]) -> None:
-    _col().update_one({"user": user, "date": date, "clientKey": client_key}, {"$max": tokens}, upsert=True)
+    key = {"user": user, "date": date, "clientKey": client_key}
+    try:
+        _col().update_one(key, {"$max": tokens}, upsert=True)
+    except DuplicateKeyError:  # 两个请求同时新建这一行：输的那个再来一次，这回行已经在了
+        _col().update_one(key, {"$max": tokens}, upsert=True)
 
 
 def has_client_key(user: str, client_key: str) -> bool:
