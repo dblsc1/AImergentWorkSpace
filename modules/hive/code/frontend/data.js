@@ -407,6 +407,15 @@
     return request(resolveFetch(options), "POST", RESTORE_PATH + query, snapshot);
   }
 
+  // 这个页面是从网关的哪个端口打开的（auth.gate v1.10 的 me.port）："admin" / "employee"；
+  // 读不到、没有这个字段（单端口的部署）= null。从不 reject。
+  function fetchGatewayPort(options) {
+    return request(resolveFetch(options), "GET", BASE + "api/auth/me").then(function (r) {
+      var port = r.ok && r.data ? r.data.port : null;
+      return port === "admin" || port === "employee" ? port : null;
+    });
+  }
+
   // 下载文件名：honeycomb-export-<日期>.json，日期取自响应体的 exportedAt
   // （服务端生成，contract.md v1.3 明文），**不用本地 new Date() 拼**——
   // 客户端时钟/时区不准会让文件名的日期与响应内容的 exportedAt 不一致。
@@ -551,6 +560,7 @@
     withAgentTime: withAgentTime,
     fetchExport: fetchExport,
     restoreSnapshot: restoreSnapshot,
+    fetchGatewayPort: fetchGatewayPort,
     exportFileName: exportFileName,
     ARCHIVE_DEFAULT_LIMIT: ARCHIVE_DEFAULT_LIMIT,
     buildArchiveUrl: buildArchiveUrl,

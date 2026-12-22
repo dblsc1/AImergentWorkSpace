@@ -104,6 +104,11 @@ if [ -n "${HONEYCOMB_ADMIN_BASE:-}" ]; then
   check "批准之后 bob 报得了私人用量" "$(code -b "$BB" "${J[@]}" -d "$USE" "$BASE/api/core/agents/private-usage")" 200
   check "carol 看不到 bob 的清单" \
     "$("${C[@]}" -b "$A" "$BASE/$PF" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["allowed"], d["folders"])')" "False []"
+
+  # ── 导入数据（nexus-core v2.67）：分了两个端口，只在管理端口上做。alice 还在看 bob ──
+  check "bob 在员工端口导入不了（预演也不行）" "$(code -b "$BB" "${J[@]}" -d '{}' "$BASE/api/core/restore?dryRun=true")" 403
+  check "bob 自带 X-Nexus-Port: admin 也导入不了" "$(code -b "$BB" -H 'X-Nexus-Port: admin' "${J[@]}" -d '{}' "$BASE/api/core/restore?dryRun=true")" 403
+  check "alice 在管理端口过得了这两道关（空体被后面的字段校验拒：422）" "$(code -b "$AA" "${J[@]}" -d '{}' "$ADM/api/core/restore?dryRun=true")" 422
 fi
 
 [ "$fail" = 0 ] && echo "✅ 多账号全部通过" || { echo "❌ 有失败"; exit 1; }

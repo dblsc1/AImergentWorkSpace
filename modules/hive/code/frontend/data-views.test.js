@@ -301,6 +301,24 @@ Promise.resolve()
       assert.deepStrictEqual(calls[1].body, snap);
     });
   }); })
+  .then(function () { return test("fetchGatewayPort：只认 admin / employee；读不到、没有字段、别的值都是 null", function () {
+    function me(status, body) {
+      return function (url) {
+        assert.strictEqual(url, "/api/auth/me");
+        return Promise.resolve({ ok: status === 200, status: status, json: function () { return Promise.resolve(body); } });
+      };
+    }
+    return Promise.all([
+      D.fetchGatewayPort({ fetchImpl: me(200, { ok: true, port: "employee" }) }),
+      D.fetchGatewayPort({ fetchImpl: me(200, { ok: true, port: "admin" }) }),
+      D.fetchGatewayPort({ fetchImpl: me(200, { ok: true }) }),
+      D.fetchGatewayPort({ fetchImpl: me(200, { ok: true, port: "EMPLOYEE" }) }),
+      D.fetchGatewayPort({ fetchImpl: me(401, { ok: false }) }),
+      D.fetchGatewayPort({ fetchImpl: function () { return Promise.reject(new Error("down")); } }),
+    ]).then(function (ports) {
+      assert.deepStrictEqual(ports, ["employee", "admin", null, null, null, null]);
+    });
+  }); })
   .then(function () { return test("restoreSnapshot：409（实例非空）→ ok:false 带后端原话；422 数组 detail 不变成 [object Object]", function () {
     var reply = function (status, detail) {
       return function () { return Promise.resolve({ ok: false, status: status, json: function () {

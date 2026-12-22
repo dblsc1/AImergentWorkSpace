@@ -122,6 +122,8 @@ consumes:
       才带 dry-run 回的 checksum 发 dryRun=false。**只进空实例**：服务端 409 时如实告诉人
       「这里已经有数据、不会合并」，不在前端做任何合并或清库。
       导入成功后整页刷新（蜂巢、档案、中心格一次全部重拉）。
+      分了管理端口和员工端口的部署里（2026-12-23，nexus-core v2.67）：`GET api/auth/me` 的 `port` 是
+      `employee` 时不出这个按钮；读不到、没有 `port` 时照常出。
 
   - id: nexus-core.activity.proposals.v1
     contract: ../../nexus-core/module_docs/contract.md
