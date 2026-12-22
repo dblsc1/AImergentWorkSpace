@@ -28,18 +28,20 @@ class Backend:
     """令牌与权限用到的全部端点。calls 里每条 = (方法, 路径, 体, If-Match)。"""
 
     def __init__(self, page: Any, *, tokens_status: int = 200, account: dict | None = None, rules_direct: bool | None = False, put_status: int = 200,
-                 devices: list[str] | None = None) -> None:
+                 devices: list[str] | None = None, viewing: dict | None = None, device_put: tuple[int, str] | None = None, revoke_status: int = 204) -> None:
+        self.viewing, self.device_put, self.revoke_status = viewing, device_put, revoke_status
         self.tokens = [dict(t) for t in EXISTING]
         self.account = json.loads(json.dumps(ACCOUNT if account is None else account))
         self.rules_direct = rules_direct
         self.tokens_status, self.put_status = tokens_status, put_status
         self.calls: list[tuple[str, str, Any, str | None]] = []
         # 用正则不用 "tokens**"：playwright 1.49（CI）里词尾的 ** 不跨 "/"，tokens/revoke 落不进桩，打到静态服务器上是 501
+        page.route(re.compile(r".*/api/auth/me$"), lambda r: (self._log(r), self._reply(r, 200, {"ok": True, "user": {"id": "u1", "name": "管理员"}, **({"viewing": self.viewing} if self.viewing else {})}))[1])
         page.route(re.compile(r".*/api/auth/tokens(/revoke)?(\?.*)?$"), self.auth)
         self.devices = ["laptop", "desktop"] if devices is None else devices
         self.device_docs: dict[str, Any] = {"laptop": {**DETECTOR_DOC}, "desktop": None}
         page.route("**/api/core/detector/devices", lambda r: (self._log(r), self._reply(r, 200, {"devices": [{"deviceId": d} for d in self.devices]}))[1])
-        page.route("**/api/core/detector/settings**", self.device_settings)
+        page.route(re.compile(r".*/api/core/detector/settings\?deviceId=.*"), self.device_settings)
         page.route("**/api/core/activity/settings", self.settings)
         page.route("**/api/core/detector/rules", self.rules)
         page.route("**/api/core/detector/rules/ai-direct", self.ai_direct)
@@ -68,7 +70,7 @@ class Backend:
             self._reply(route, 201, {**meta, "token": "hc_secret_once"})
         elif path == "tokens/revoke":
             self.tokens = [t for t in self.tokens if t["id"] != body["tokenId"]]
-            self._reply(route, 204, None)
+            self._reply(route, self.revoke_status, None if self.revoke_status == 204 else {"ok": False})
         else:
             self._reply(route, 404, {})
 
@@ -84,6 +86,9 @@ class Backend:
     def device_settings(self, route: Any) -> None:
         body, method = self._log(route)
         dev = route.request.url.split("deviceId=")[1]
+        if method == "PUT" and self.device_put:
+            route.fulfill(status=self.device_put[0], content_type="text/html", body=self.device_put[1])
+            return
         if method == "PUT":
             self.device_docs[dev] = body
         elif method == "DELETE":
@@ -274,10 +279,10 @@ def test_detector_card_picks_a_device_and_reads_and_writes_that_devices_settings
         assert len(puts) == 1 and puts[0][1] == "core/detector/settings?deviceId=laptop"
         doc = puts[0][2]
         assert doc["privacy"]["phones"] is False and doc["privacy"]["titles"] == "drop" and doc["privacy"]["paths"] == "half" and doc["privacy"]["emails"] is False
-        assert doc["idle"] == DETECTOR_DOC["idle"] and doc["segmentByTitle"] is True       # 不在页面上的键原样带回
+        assert doc["idle"] == DETECTOR_DOC["idle"] and doc["segmentByTitle"] is True       # 不在页面上的键原样带回（含离开判定 5 分钟）
         assert doc["inputActivity"] is True and doc["autoTrack"] is False
-        card.locator("select").select_option("desktop")                                     # 换设备：读另一台，没设过用缺省并说明
-        st.page.wait_for_function("() => document.querySelector('[data-card=\"detector\"] .hs-msg') && document.querySelector('[data-card=\"detector\"] .hs-msg').textContent.includes('本机的配置文件')")
+        card.locator("select").select_option("desktop")                                     # 换设备：读另一台，没设过用缺省
+        st.page.wait_for_function("() => document.querySelector('[data-card=\"detector\"] input[name=\"hs-privacy.paths\"]:checked').value === 'full'")
         assert ("GET", "core/detector/settings?deviceId=desktop", None, None) in backend.calls
         assert card.locator('input[name="hs-privacy.paths"]:checked').evaluate("e => e.value") == "full"
         assert card.locator("button:has-text('恢复默认')").is_disabled()
@@ -312,3 +317,92 @@ def test_dropped_settings_and_old_page_leftovers_are_absent(browser, base) -> No
         for gone in ("置信", "阈值", "可靠", "离开", "无操作", "终端按标签页", "分段", "重启 ActivityWatch", "检测程序状态", "最近事故", "启动日志", "分类规则编辑", "自动记下", "第一级", "第二级"):
             assert gone not in text, gone
         assert st.page.locator(".hs-section input[type=number]").count() == 0
+
+
+def _save_and_wait(st: Any, card: Any) -> None:
+    card.locator("button:has-text('保存')").click()
+    st.page.wait_for_function("() => { const m = document.querySelector('[data-card=\"detector\"] .hs-msg:not([hidden])'); return !!m && m.textContent.length > 0; }")
+
+
+def test_only_the_tokens_card_is_absent_while_an_admin_views_a_member(browser, base) -> None:  # noqa: F811  三十八·团队
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        backend = Backend(st.page, viewing={"id": "u2", "name": "小王"})
+        _open(st)
+        st.page.wait_for_selector('[data-card="detector"]:not([hidden])')
+        st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
+        st.page.wait_for_selector('[data-card="tiers"]:not([hidden])')
+        assert st.page.locator('[data-card="tokens"]').is_hidden()
+        assert not [c for c in backend.calls if c[1].startswith("auth/tokens")]          # 没有请求令牌接口
+
+
+def test_section_shows_when_me_fails(browser, base) -> None:  # noqa: F811  三十八·团队
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        _open_settings(st)
+        st.page.unroute(re.compile(r".*/api/auth/me$"))
+        st.page.route(re.compile(r".*/api/auth/me$"), lambda r: r.fulfill(status=500, body="x"))
+        st.page.keyboard.press("Escape")
+        _open(st)
+        st.page.wait_for_selector('[data-card="tokens"]:not([hidden])')
+
+
+def test_a_403_with_a_non_json_body_shows_a_message_and_the_buttons_come_back(browser, base) -> None:  # noqa: F811  三十八·活动检测
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        backend = _open_settings(st, device_put=(403, "<html>Forbidden</html>"))
+        st.page.wait_for_selector('[data-card="detector"] form:not([hidden])')
+        card = st.page.locator('[data-card="detector"]')
+        card.locator("label:has-text('电话') input").uncheck()
+        _save_and_wait(st, card)
+        assert "403" in card.locator(".hs-msg:not([hidden])").first.inner_text()
+        assert card.locator("button:has-text('保存')").is_enabled() and card.locator("select").is_enabled()
+
+
+def test_save_for_a_device_without_stored_settings_writes_the_two_defaults_and_backend_defaults(browser, base) -> None:  # noqa: F811  三十八·活动检测
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        backend = _open_settings(st)
+        st.page.wait_for_selector('[data-card="detector"] form:not([hidden])')
+        card = st.page.locator('[data-card="detector"]')
+        card.locator("select").select_option("desktop")
+        st.page.wait_for_function("() => document.querySelector('[data-card=\"detector\"] button.hs-primary') && !document.querySelector('[data-card=\"detector\"] button.hs-primary').disabled")
+        assert not card.locator(".hs-msg:not([hidden])").count()                    # 没有「用本机配置文件」之类的说明句
+        _save_and_wait(st, card)
+        doc = backend.posts("core/detector/settings?deviceId=desktop")[0][2]
+        assert doc["idle"] == {"afkThresholdMinutes": 3, "audibleAsPresent": False, "focusAppsEnabled": False, "focusApps": None, "focusMaxMinutes": 60, "idleSuggestions": False}
+        assert doc["segmentByTitle"] is True and doc["segmentByTitleApps"] is None
+
+
+def test_save_for_a_device_with_stored_settings_carries_hidden_fields_back_unchanged(browser, base) -> None:  # noqa: F811  三十八·活动检测
+    stored = {**DETECTOR_DOC, "segmentByTitle": False, "segmentByTitleApps": ["kitty"], "extra": {"x": 1},
+              "idle": {**DETECTOR_DOC["idle"], "afkThresholdMinutes": 10, "focusApps": ["Zoom"], "idleSuggestions": True}}
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        backend = Backend(st.page)
+        backend.device_docs["laptop"] = stored
+        _open(st)
+        st.page.wait_for_selector('[data-card="detector"] form:not([hidden])')
+        card = st.page.locator('[data-card="detector"]')
+        card.locator("label:has-text('电话') input").uncheck()
+        _save_and_wait(st, card)
+        doc = backend.posts("core/detector/settings?deviceId=laptop")[0][2]
+        assert doc["idle"] == stored["idle"] and doc["segmentByTitle"] is False
+        assert doc["segmentByTitleApps"] == ["kitty"] and doc["extra"] == {"x": 1}
+
+
+def test_a_412_on_an_ai_permission_switch_rereads_the_account(browser, base) -> None:  # noqa: F811  三十八·AI 权限
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        backend = _open_settings(st, put_status=412)
+        st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
+        before = len([c for c in backend.calls if c[0] == "GET" and c[1] == "core/activity/settings"])
+        st.page.locator('label:has-text("可以直接施加窗口分类") input').click()
+        st.page.wait_for_function("() => document.querySelector('[data-card=\"permissions\"] .hs-msg:not([hidden])')")
+        assert "刷新到最新" in st.page.locator('[data-card="permissions"] .hs-msg').inner_text()
+        assert len([c for c in backend.calls if c[0] == "GET" and c[1] == "core/activity/settings"]) == before + 1
+        assert st.page.locator('[data-key="agentDirect.windowsClassify"]').is_checked() is False
+
+
+def test_a_revoke_answered_404_refreshes_the_list(browser, base) -> None:  # noqa: F811  三十八·令牌
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        _open_settings(st, revoke_status=404)
+        st.page.wait_for_selector(".hs-item")
+        st.page.once("dialog", lambda d: d.accept())
+        st.page.click(".hs-item .hs-danger")
+        st.page.wait_for_function("() => document.querySelectorAll('.hs-item').length === 0")
+        assert "没有这个令牌" in st.page.locator('[data-card="tokens"] .hs-msg').inner_text()
