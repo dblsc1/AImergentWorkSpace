@@ -95,7 +95,7 @@ jobs:
           sed "s/__TAG__/$GITHUB_REF_NAME/g" release/honeycomb-connect.ps1 > dist/honeycomb-connect.ps1
           for f in claude_hook.py cockpit_client.py; do cp tools/agent-hooks/$f dist/agent-hooks-$f; done
           ( cd dist && sha256sum agent-hooks-claude_hook.py agent-hooks-cockpit_client.py > agent-hooks-SHA256SUMS.txt )
-          for f in assets-download.js download-server.js manifest.json mood-map.json; do cp modules/desktop-pet/$f dist/pets-$f; done
+          for f in assets-download.js download-server.js manifest-stills.json manifest.json mood-map.json; do cp modules/desktop-pet/$f dist/pets-$f; done
           ! grep -l '__VERSION__\|__TAG__' dist/*
       - name: 构建 ai-detector 桌面单文件
         # 目标四组与 ci.yml「三系统都能编过」一致；这里额外加 -trimpath -ldflags "-s -w" 瘦身。
