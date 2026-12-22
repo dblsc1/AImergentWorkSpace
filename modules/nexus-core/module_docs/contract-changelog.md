@@ -112,3 +112,5 @@
 | 2026-11-13 | 仓主定：人在 HoneyComb 页面上（拖眼睛、分类）时聚焦不动 | v2.60（追加式）：`focus` 的时间线末尾是浏览器里的 HoneyComb 页面（蜂巢页 / 小窗标题）时按上一个窗口算，不用自动跟踪的目标；只影响 `focus`；见「v0.6：人在 HoneyComb 页面上时焦点停在上一个窗口」节 |
 | 2026-11-15 | 仓主问：终端未认出里有自己的 agent（沙箱建筑工等） | v2.61（追加式）：窗口标题归一化追加去掉结尾的「 — 代理命令 …」（claude / codex / gemini / opencode / aider / hermes）；见「v0.6：窗口标题去掉终端挂着的代理命令」节 |
 | 2026-11-15 | 仓主定：手动计时 = 全程专注；拖进项目时选「忽略记录 / 我全都要 / 填充空隙」，缺省我全都要；白条可扔进垃圾桶 | v2.62（追加式）：`timer/place`、`timer/unplaced/{id}/place` 体追加 `windowRecords`（ignore / both / fill，缺省 both）；对账不扣 `timer-both:` 段；`fill` 只记已入账窗口时间之外的空隙；新端点 `DELETE timer/unplaced/{barId}`；见「v0.6：手动计时记到项目时窗口聚焦记录的三种记法、白条扔掉」节 |
+| 2026-12-22 | 仓主定：token 审计，用量由适配器按运行累计上报 | v2.63（追加式）：新端点 `POST agents/{runId}/usage`，体 `{at, model?, tokens:{input, cachedInput, output, reasoningOutput}}`，累计值，逐项取最大；`report` 范围可调；见「v0.6：代理的 token 用量」节 |
+| 2026-12-22 | 仓主定名 `startedAt`：守护补开运行时把开始时刻填回去 | v2.64（追加式）：`POST agents/start` 体追加可选 `startedAt`，存成 UTC；晚于现在 300 秒以上、早于 24 小时以前、不带心跳的运行早于 `min(24 小时, NEXUS_AGENT_RUN_TIMEOUT_HOURS)` 的都 `422`；见「v0.6：代理运行的开始时刻可以往前填」节 |

@@ -41,9 +41,9 @@ check "令牌 initialize" \
 check "tools/list：18 个工具（write 令牌，mcp.tools.v2），不是只读的只有 6 个写工具" \
   "$(mcp "$TOK" tools/list '{}' | py 't=r["result"]["tools"]; print(len(t), [x["name"] for x in t if not x["annotations"]["readOnlyHint"]])')" \
   "18 ['CRUD_Windows_Classify_Rules', 'CRUD_Windowsblock_Classify_Rules', 'CRUD_Windowsblock', 'CRUD_Honeycomb', 'Submit_Report', 'Submit_Questions_To_Human']"
-check "initialize 的 instructions 只有一句" \
+check "initialize 的 instructions：先调 Get_Started，上报审计不由 AI 关闭" \
   "$(mcp "$TOK" initialize '{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}' \
-     | py 'print(r["result"]["instructions"])')" "第一次用先调 Get_Started"
+     | py 'print(r["result"]["instructions"])')" "第一次用先调 Get_Started。上报审计不由你关闭，也不要帮人在私人项目以外的工作中关闭。"
 check "v1 工具名只回迁移说明" \
   "$(mcp "$TOK" tools/call '{"name":"get_task_tree","arguments":{}}' \
      | py 's=r["result"]["structuredContent"]; print(r["result"]["isError"], s["deprecated"], s["use"])')" "False True Get_View"

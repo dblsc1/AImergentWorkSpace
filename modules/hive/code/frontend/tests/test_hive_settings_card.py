@@ -125,7 +125,7 @@ def test_settings_section_holds_four_separate_cards_after_the_three(browser, bas
         assert st.page.locator(".hp-card h3").all_inner_texts() == ["用时", "逐任务用时", "窗口记录", "Agent 令牌", "AI 权限", "活动检测", "分类"]
         assert st.page.locator(".hs-card p").count() == 0 or all(not p.is_visible() for p in st.page.locator(".hs-card p").all())   # 没有说明段落：只有（藏着的）结果提示
         assert st.page.locator(".hs-scopes .hs-opt").all_inner_texts() == ["只上报", "只读", "读写"]
-        assert st.page.locator(".hs-scopes input:checked").evaluate("e => e.value") == "read"
+        assert st.page.locator(".hs-scopes input:checked").evaluate("e => e.value") == "write"   # 三十八·9：缺省读写
         assert st.page.locator(".hs-item").count() == 1 and st.page.locator(".hs-item-name").inner_text() == "旧笔记本"
         assert st.page.locator(".hs-section").evaluate("e => e.parentElement.lastElementChild === e")      # 在三张卡后面
         assert st.posts == []
@@ -151,7 +151,7 @@ def test_generating_a_token_posts_scope_and_note_and_shows_the_secret_once(brows
         assert "hc_secret_once" not in storage
         st.page.click(".hs-fresh .hs-btn:has-text('我已保存好')")                          # 点掉就忘
         assert st.page.locator(".hs-fresh").is_hidden() and st.page.locator(".hs-secret").inner_text() == ""
-        st.page.click(".hs-primary")                                                    # 再发一个：缺省权限只读，备注空
+        st.page.click(".hs-primary")                                                    # 再发一个：选的权限留着，备注空
         st.page.wait_for_selector(".hs-fresh:not([hidden])")
         assert backend.posts("auth/tokens")[-1][2] == {"scope": "report", "name": ""}          # 选的权限留着，备注清空了
         assert st.posts == []

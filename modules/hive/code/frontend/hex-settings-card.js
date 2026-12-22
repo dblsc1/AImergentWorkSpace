@@ -130,7 +130,7 @@
     tok.appendChild(el("h3", "", "Agent 令牌"));
     var form = el("form", "hs-form"), scopes = el("div", "hs-scopes");
     ["report", "read", "write"].forEach(function (k) {
-      var lab = el("label", "hs-opt"), r = el("input"); r.type = "radio"; r.name = "hs-scope"; r.value = k; r.checked = k === "read";
+      var lab = el("label", "hs-opt"), r = el("input"); r.type = "radio"; r.name = "hs-scope"; r.value = k; r.checked = k === "write";   // 仓主 2026-12-22：缺省「读写」（接 agent 都要它，缺省只读时提议会被拒）
       lab.appendChild(r); lab.appendChild(el("span", "", SCOPE_NAME[k])); scopes.appendChild(lab);
     });
     var name = el("input", "hs-note"); name.type = "text"; name.maxLength = 60; name.placeholder = "备注"; name.setAttribute("aria-label", "备注");
@@ -197,7 +197,7 @@
     }
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();
-      var scope = (form.querySelector('input[name="hs-scope"]:checked') || {}).value || "read";
+      var scope = (form.querySelector('input[name="hs-scope"]:checked') || {}).value || "write";
       mint.disabled = true; forget(); say(tokMsg, "");
       request(AUTH + "tokens", "POST", { scope: scope, name: name.value.trim() }).then(function (r) {
         mint.disabled = false;
