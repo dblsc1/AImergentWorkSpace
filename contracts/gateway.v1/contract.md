@@ -282,6 +282,44 @@ auth.gate v1.4 让设备令牌带范围（`report` / `read` / `write`），并�
 - 令牌与活动检测的权限搬到蜂巢页右上角「设置」，待批准的在右上角「AI 决策」（`hive.stage.v1`「三十八」）。第七节的子路径部署对这两个跳转同样生效。
 - **取代**：第八节与本契约其它地方凡把「待批准」页、「自动记录」页当作可访问页面的话。原有的 `/assistant/`、`/auto/` 页面源码留在 `modules/assistant/code/frontend/`，没有删除。
 
+## 十三、管理端口与员工端口（2026-12-23 追加，v0.6，纯追加）
+
+仓主 2026-12-22（经部署会话转述，名字仓主直接批过）：「/team这名字不行，改为/admin」「你应该弄一个管理员专用的管理端口，和一个员工上报的端口」。数据仍然只有一份，在这台服务器上；分开的是入口。
+
+### 两个监听（规范性）
+
+| | 员工端口 | 管理端口 |
+|---|---|---|
+| 容器内 | `80`（原有的那个） | `81` |
+| 宿主机 | `HONEYCOMB_BIND`（原有） | `HONEYCOMB_ADMIN_BIND`，缺省 `127.0.0.1:8831` |
+| 给谁 | 员工的浏览器、AI 上报、MCP | 管理员的浏览器，缺省只有这台电脑自己连得上 |
+
+网关按**连接进来的监听**定出这个请求在哪一边，写进内部头 `X-Nexus-Port`（`admin` 或 `employee`），随每个转出去的请求带上：认证的 verify 子请求、`api/auth/` 的转发、各上游。客户端自带的同名头一律被覆盖，规矩同第九节。
+
+### 管理端口上有什么（规范性）
+
+| 路径 | 行为 |
+|---|---|
+| `${HONEYCOMB_BASE_PATH}`（站点根） | `302` 到 `${HONEYCOMB_BASE_PATH}admin/` |
+| `admin/` | 管理页（原「团队」页，第十一节），过门，不注入顶栏。静态目录 `contracts/auth.gate.v1/stub/admin/`，镜像里 `/usr/share/nginx/html/admin/` |
+| `team/`、`team` | `302` 到 `admin/` |
+| `login/`、`api/auth/`、`__cockpit/`、站点图标 | 同员工端口 |
+| `hive/`（含 `hive/pets/`）、`api/core/` | 同员工端口的写法（过门）：管理员看某个成员时用。放不放由认证服务按 `auth.gate.v1` v1.10 定 |
+| `api/mcp/`、`api/agent/`、`ring/`、别的 | `404` |
+
+未登录过门失败时跳的是**这一边**的 `login/`。
+
+### 员工端口上少什么（规范性）
+
+`admin/`、`admin`、`team/`、`team` 一律 `404`。其余与本节之前完全一样。`api/auth/` 下的管理接口由认证服务按端口回 `404`（`auth.gate.v1` v1.10），网关不另写规则。
+
+### 三份组装与配置
+
+- 手写组装 `deploy/nginx/templates/default.conf.template` 与发布版网关镜像（直接用它）带两个监听；两份 compose（`deploy/`、`release/`）给网关多映射一个端口 `"${HONEYCOMB_ADMIN_BIND:-127.0.0.1:8831}:81"`。
+- compose 把 `HONEYCOMB_BIND`、`HONEYCOMB_ADMIN_BIND` 的值原样传给认证服务（`AUTH_EMPLOYEE_BIND`、`AUTH_ADMIN_BIND`），只用来在「登错了端口」的回答里给出端口号。
+- 第七节的子路径部署对两边同样生效。老的 compose（没有映射 `81`）配新网关：管理端口从外面连不上，员工端口照常。
+- **取代**：第十一节的页面路由 `team/`（改为本节的 `admin/`，且只在管理端口）。
+
 ## 实现说明（不改接口）
 
 - **2026-09-30 · 上游运行期解析**（0.2.x 修复）：以前 `proxy_pass` 写死主机名，nginx 只在启动时解析一次；

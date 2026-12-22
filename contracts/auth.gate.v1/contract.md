@@ -1,6 +1,8 @@
 # auth.gate.v1 —— 一道登录门（开放契约）
 
-> **契约 id**：`auth.gate.v1`。**当前版本 v1.9**（2026-12-23，纯追加，见文末变更记录）。
+> **契约 id**：`auth.gate.v1`。**当前版本 v1.10**（2026-12-23，纯追加，见文末变更记录）。
+>
+> **v1.10**：管理端口与员工端口。网关告诉认证服务请求从哪个端口进来；管理员账号只能在管理端口用，员工账号只能在员工端口用，两边的登录 cookie 名字不同；管理接口在员工端口一律 `404`。见「管理端口与员工端口」节。网关不带端口头时行为与 v1.9 完全一样。
 >
 > **v1.9**：管理员设的密码（网页建账号、重设，或命令行 `--must-change`）必须在第一次登录时由本人改掉，改之前这个账号什么都做不了。见「首次登录必须改密码」节。
 >
@@ -508,6 +510,69 @@ verify 仍不做文件 IO：停用标记在后台线程读账号文件时进内�
 verify 仍不做文件 IO：标记与 `disabled` 一样在后台线程读账号文件时进内存视图，别的进程改的最多晚 `RELOAD_EVERY` 秒生效，本进程里改的立刻刷新；仍无 body、任何异常 `401`。没有标记的账号，所有响应与 v1.8 逐字节相同。日志与响应里任何地方都不出现密码。
 
 代码：`MUST_CHANGE_KEY`、`ERR_PASSWORD_CHANGE_REQUIRED`、`ERR_SAME_PASSWORD`、`CLI_MUST_CHANGE`、`ACCOUNTS.must_change`、`_password_change_required`、`_own_password`。登录页（`stub/web/login.js`）：登录成功后与页面加载时问 `me`，有标记就显示改密码表单。
+## 管理端口与员工端口（v1.10，可选）
+
+网关有两个入口（`contracts/gateway.v1` 第十三节）。它在转给认证服务的每个请求上带 `X-Nexus-Port: admin` 或 `X-Nexus-Port: employee`。**没有这个头、或值不是这两个：这一节的一切都不存在，行为与 v1.9 完全一样**（老网关、单端口部署）。下面说的都是带了这个头的情况。
+
+### 账号分两类（规范性）
+
+名字在 `AUTH_TEAM_ADMINS` 里的账号是**管理员账号**，只用来管理；其余是**员工账号**。共享口令身份算员工一边。没设 `AUTH_TEAM_ADMINS` = 没有管理员账号：员工端口照常，管理端口谁也登不进。
+
+### 两边的 cookie（规范性）
+
+| | 员工端口 | 管理端口 |
+|---|---|---|
+| 会话 cookie | `cockpit_session`（原名） | `cockpit_admin_session` |
+| 看成员 cookie | 没有 | `cockpit_admin_session_view` |
+
+浏览器的 cookie 不分端口，两边同名会互相顶掉；名字分开后同一个浏览器能同时登着两边。每一边只读自己那个名字，登录、登出只设、只清自己那个名字。属性（`HttpOnly`、`SameSite`、`Secure`、`Path`、有效期）与签名方式不变。
+
+### 登录（规范性）
+
+密码先照常验；验不过照旧 `401`（哪一类账号都一样，不泄露类别）。验过之后：
+
+| 在哪个端口 | 账号 | 结果 |
+|---|---|---|
+| `employee` | 员工账号、共享口令 | 照常 `204` |
+| `employee` | 管理员账号 | `403 {"ok": false, "error": "admin_account", "port": <管理端口号或 null>}`，不发 cookie |
+| `admin` | 管理员账号 | `204`，cookie 是管理端口那个名字 |
+| `admin` | 员工账号、共享口令 | `403 {"ok": false, "error": "employee_account", "port": <员工端口号或 null>}`，不发 cookie |
+
+`port` 取自 `AUTH_ADMIN_BIND` / `AUTH_EMPLOYEE_BIND`（形如 `127.0.0.1:8831`，取最后一个冒号后面的数；没设或取不出就是 `null`）。这两个 `403` 不计入失败限次。登录页据此写「<名字> 是管理员账号，请到管理端口登录」/「<名字> 是员工账号，请到员工端口登录」，有端口号时带上地址。
+
+### verify（规范性）
+
+`employee`：
+
+- 会话是管理员账号的 → `401`（当作没登录）；管理员账号名下的设备令牌 → `401`。
+- 不认看成员 cookie：员工端口上没有「看成员」。
+- 其余与 v1.9 完全一样。
+
+`admin`：
+
+- 只认管理端口的会话 cookie，且必须是管理员账号，否则 `401`。`Bearer` 一律 `401`，匿名上报一律 `401`：AI 上报与设备令牌不走管理端口。
+- 带着有效的看成员 cookie：按 v1.6 / v1.7 以成员的身份处理（只读，加三处设置写入）。
+- 没有看成员 cookie：`<前缀>admin/` 下的页面 `204`（带管理员自己的 `X-Nexus-Tenant`）；`<前缀>api/` 下一律 `403`；别的页面 `403`——管理员账号自己没有蜂巢可看。地址里有网关会改写的写法照 v1.6 的规矩 `403`。
+
+### `api/auth/` 下各端点在两边（规范性）
+
+| 端点 | `employee` | `admin` |
+|---|---|---|
+| `login`、`logout`、`me`、`password` | 有 | 有 |
+| `tokens`、`tokens/revoke` | 有 | `404` |
+| `team`、`team/view`、`team/accounts`、`team/accounts/disable`、`team/accounts/enable`、`team/accounts/password` | `404` | 有 |
+
+`404` 的体是 `{"ok": false, "error": "not_found"}`，在鉴权之前就回，不看 cookie。`me` 在两边都多回 `"port": "admin"` 或 `"employee"`。
+
+### 升级（规范性）
+
+账号文件、令牌文件、密钥都不变，员工已登录的会话与已发的设备令牌照常有效。管理员账号原来在员工端口上的会话不再有效，要到管理端口重新登录一次；它名下的数据原样留着。
+
+### 三条不变量照旧成立
+
+verify 仍不做文件 IO（账号类别从内存里的账号视图与启动时读的 `AUTH_TEAM_ADMINS` 得出）、不返 body、任何异常 `401`。
+
+代码：`PORT_HEADER`、`port_of`、`ADMIN_COOKIE_NAME`、`_verify`、登录与各端点的入口处。
 
 ## 消费方怎么接
 
@@ -743,6 +808,7 @@ docker compose exec auth python /app/auth_stub.py revoke-token 0000000000000000 
 | 2026-09-17 | v1 首版。契约文本从 `stub/auth_stub.py` 的实际行为反推得出 |
 | 2026-09-23 | 站点前缀（`contracts/gateway.v1` 第七节）：cookie `Path` 从固定 `/` 改为站点前缀（缺省仍是 `/`，未挂子路径的部署零变化）；占位实现加 `AUTH_BASE_PATH`；自带登录页从自己的地址推前缀，`next` 只接受前缀内地址 |
 | 2026-09-23 | **v1.1（纯追加）**：verify 的 `204` 可带 `X-Nexus-Tenant`，可回 `403`（登录了但没有可用租户）；新增 `GET /api/auth/me`，冻结最小形状 `{ok, user:{id, name}}`，`user.id` 等于 verify 的租户；login 请求体可带 `username`；login 可回 `429`；health 可带 `accounts` / `sharedPassword`；换实现清单加多用户与限次两条；安全约定加「只存哈希」「限次按网关看到的对端算」。占位实现加账号+密码（scrypt、账号文件、命令行管理、改密码/删账号作废会话），共享口令模式行为不变。引用改为按函数名，不再按行号 |
+| 2026-12-23 | **v1.10（纯追加，契约先行）**：管理端口与员工端口（仓主 2026-12-22 批准两端口设计与 `/admin/`、`8831`、`HONEYCOMB_ADMIN_BIND` 三个名字）。网关在每个请求上带 `X-Nexus-Port`；管理员账号（`AUTH_TEAM_ADMINS`）只在管理端口可用、员工账号只在员工端口可用；管理端口的会话 cookie 改名 `cockpit_admin_session`；登错端口回 `403 admin_account` / `employee_account`；`team*` 接口在员工端口 `404`、`tokens*` 在管理端口 `404`。不带端口头时与 v1.9 完全一样。见「管理端口与员工端口」节 |
 | 2026-12-23 | **v1.9（纯追加，契约先行）**：首次登录必须改密码（仓主 2026-12-23）。账号多一个 `mustChangePassword` 标记：网页建账号、管理员重设、命令行 `--must-change` 置上，自己改密码成功去掉；有标记时 login 照旧、`me` 多回 `mustChangePassword: true`、会话 cookie 与设备令牌过不了 verify（`401`）、`tokens` / `team` 各端点 `403 password_change_required`；`POST api/auth/password` 对所有账号新增 `422 same_password`；登录页多一个改密码表单。没有标记的账号响应与 v1.8 逐字节相同。三条不变量不变。见「首次登录必须改密码」节 |
 | 2026-12-22 | **v1.8（纯追加，契约先行）**：网页管账号（仓主 2026-12-22：「网页面板把基础功能都做上」）。新增 `POST api/auth/team/accounts`（建账号）、`.../disable`、`.../enable`、`.../password`（管理员重设成员密码），都只认会话 cookie、须 `application/json`，要求团队管理员；新增 `POST api/auth/password`（自己改密码，任何账号，错旧密码计入登录的失败限次）；账号多一个 `disabled` 标记，停用的账号不能登录、会话与设备令牌不再通过 verify，`GET api/auth/team` 的成员多 `disabled`；命令行 `users` 多一列、新增 `disable` / `enable`。没设 `AUTH_TEAM_ADMINS` 时只有 `api/auth/password` 是新的。三条不变量不变。见「团队：管理员管账号；自己改密码」节 |
 | 2026-12-22 | **v1.7（纯追加，契约先行）**：管理员改成员的设置（仓主 2026-12-22）。带着有效的看成员 cookie 时，verify 多放行三处写入——`PUT activity/settings`、`PUT` / `DELETE detector/settings`、`PUT detector/rules/ai-direct`——回成员的租户、不带范围头；路径原样字节全匹配，表外的写入照旧 `403`。令牌接口不在内。v1.6 的实现不认它只是少一个能力，失败方向是拒绝。三条不变量不变。见「团队：管理员改成员的设置」节 |
