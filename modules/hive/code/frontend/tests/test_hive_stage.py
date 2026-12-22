@@ -15,7 +15,7 @@ from typing import Any, Iterator
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
-from test_hive_focus import COCKPIT, TREE, base, browser  # noqa: F401  (fixtures)
+from test_hive_focus import CLOCK_START, COCKPIT, TREE, base, browser, pause_clock  # noqa: F401  (fixtures)
 
 from playwright.sync_api import Browser, Page, Route  # noqa: E402
 
@@ -158,7 +158,7 @@ def open_stage(browser: Browser, base: str, *, width: int = 1280, height: int = 
                pets: dict[str, Any] | None = None, tiers: bool = True, hold_webm: bool = False) -> Iterator[Stage]:
     context = browser.new_context(viewport={"width": width, "height": height}, timezone_id="Asia/Shanghai")
     page = context.new_page()
-    page.clock.install()
+    page.clock.install(time=CLOCK_START)
     st = Stage(page)
     st.set_lanes()
     page.route("**/api/core/**", st.route)
@@ -177,7 +177,7 @@ def open_stage(browser: Browser, base: str, *, width: int = 1280, height: int = 
     page.wait_for_selector(CELL.format("p_math"))
     page.wait_for_selector("#stRing .st-tk", state="attached")
     page.wait_for_timeout(200)
-    page.clock.pause_at(st.now() + timedelta(seconds=1))
+    pause_clock(page)
     if tiers:
         # 三级分类开着（决策栏启动后在 .hd-panel 上挂 data-tiers）：页面才读窗口块；这里直接挂上，推一轮轮询
         page.evaluate("() => document.querySelector('.hd-panel').dataset.tiers = '1'")
@@ -737,7 +737,8 @@ def test_panel_reads_only_known_endpoints_and_never_agent_usage(browser, base) -
         st.api.clear()
         st.page.click(CELL.format("p_math"))
         st.poll()
-        known = {"views/lanes", "views/current", "views/tree", "activity/blocks", "activity/settings", "timer/unplaced", "views/agent-time", "activity/ledger", "detector/devices", "views/project-time"}
+        known = {"views/lanes", "views/current", "views/tree", "activity/blocks", "activity/settings", "timer/unplaced", "views/agent-time", "activity/ledger", "detector/devices", "views/project-time",
+                 "views/time-lanes"}   # 左上角头像每 5 分钟读一次最近 7 天（十三·8），不是面板读的
         assert set(st.api) <= known, st.api
         assert not [u for u in st.requests if "/usage" in u or "/agents/" in u], st.requests
         for f in ("hex-stage-page.js", "hex-record.js"):
