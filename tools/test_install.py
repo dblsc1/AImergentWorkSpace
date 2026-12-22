@@ -484,7 +484,17 @@ def test_pets_download_is_one_shot_and_web_does_not_wait_for_it(out):
         assert "pets-download" not in c["services"]["web"].get("depends_on", {}), name
         assert "honeycomb_pets_data:/usr/share/nginx/html/hive-pets:ro" in c["services"]["web"]["volumes"], name
     shipped = (install.ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
-    assert "assets-download.js download-server.js manifest.json mood-map.json" in shipped
+    # 下载器 require 的每个本目录文件都得随 Release 发出去、被两个安装脚本取下来——漏一个，pets-download 一启动就找不到模块
+    pet = install.ROOT / "modules" / "desktop-pet"
+    needed = {"download-server.js"}
+    for js in ("download-server.js", "assets-download.js"):
+        needed |= {m if "." in m else m + ".js" for m in re.findall(r"require\('\./([^']+)'\)", (pet / js).read_text(encoding="utf-8"))}
+    assert needed == {"assets-download.js", "download-server.js", "manifest.json", "manifest-stills.json", "mood-map.json"}
+    names = " ".join(sorted(needed))
+    assert names in shipped
+    assert names in (install.ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert names in (install.ROOT / "release" / "honeycomb-install.sh").read_text(encoding="utf-8")
+    assert ", ".join(f"'{n}'" for n in sorted(needed)) in (install.ROOT / "release" / "honeycomb-install.ps1").read_text(encoding="utf-8")
     for f in ("honeycomb-install.sh", "honeycomb-install.ps1"):
         t = (install.ROOT / "release" / f).read_text(encoding="utf-8")
         assert t.index("up -d --wait") < t.index("--profile pets up -d pets-download"), f

@@ -49,7 +49,7 @@ if ($env:HONEYCOMB_ASSETS) {
 
 # 宠物素材下载器（pets-download 服务挂 ./pets-download；素材本身不在 Release 里，由它起来后下）。
 New-Item -ItemType Directory -Force -Path 'pets-download' | Out-Null
-foreach ($f in 'assets-download.js', 'download-server.js', 'manifest.json', 'mood-map.json') {
+foreach ($f in 'assets-download.js', 'download-server.js', 'manifest-stills.json', 'manifest.json', 'mood-map.json') {
   if ($env:HONEYCOMB_ASSETS) { Copy-Item (Join-Path $env:HONEYCOMB_ASSETS "pets-$f") "pets-download/$f" }
   else { Invoke-WebRequest -UseBasicParsing "$Repo/releases/download/$Tag/pets-$f" -OutFile "pets-download/$f" }
 }
