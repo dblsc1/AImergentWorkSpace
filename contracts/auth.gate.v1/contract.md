@@ -1,6 +1,8 @@
 # auth.gate.v1 —— 一道登录门（开放契约）
 
-> **契约 id**：`auth.gate.v1`。**当前版本 v1.10**（2026-12-23，纯追加，见文末变更记录）。
+> **契约 id**：`auth.gate.v1`。**当前版本 v1.11**（2026-12-23，纯追加，见文末变更记录）。
+>
+> **v1.11**：管理端口上，管理员看着成员时多放行三处只能由管理员做的写入（私人文件夹的开关与批准、导入数据）。见「管理端口：只能由管理员做的写入」节。
 >
 > **v1.10**：管理端口与员工端口。网关告诉认证服务请求从哪个端口进来；管理员账号只能在管理端口用，员工账号只能在员工端口用，两边的登录 cookie 名字不同；管理接口在员工端口一律 `404`。见「管理端口与员工端口」节。网关不带端口头时行为与 v1.9 完全一样。
 >
@@ -576,6 +578,25 @@ verify 仍不做文件 IO（账号类别从内存里的账号视图与启动时�
 
 代码：`PORT_HEADER`、`port_of`、`ADMIN_COOKIE_NAME`、`_verify`、登录与各端点的入口处。
 
+## 管理端口：只能由管理员做的写入（v1.11，可选）
+
+v1.7 放行的三处是「替成员改设置」，成员自己也能改。这一节的三处是**成员自己不许做、只有管理员能做**的事，所以只在管理端口上放行。
+
+管理端口上（`X-Nexus-Port: admin`），管理员带着有效的看成员 cookie 时，下面三处按「以 M 的身份、人的会话」放行：`204`，带 `X-Nexus-Tenant: M`，不带 `X-Nexus-Scope`。
+
+| 方法（`X-Original-Method`） | 路径（`X-Original-URI` 里 `?` 之前的部分） | 是什么 |
+|---|---|---|
+| `PUT` | `<前缀>api/core/agents/private-folders/allowed` | 这个成员能不能有私人文件夹（nexus-core v2.66） |
+| `POST` | `<前缀>api/core/agents/private-folders/decision` | 批准 / 拒绝他申请的一个私人文件夹（同上） |
+| `POST` | `<前缀>api/core/restore` | 导入数据（快照恢复）到这个成员名下 |
+
+- 匹配规矩同 v1.7：路径按原样字节全匹配，方法只认网关转来的。
+- **不在管理端口上不放行**：员工端口上没有「看成员」；没有端口头（单端口的组装）时这三处照 v1.6 回 `403`。
+- 后端自己还凭网关的 `X-Nexus-Port` 再判一次「这是不是从管理端口来的」（`contracts/gateway.v1` 第十三节）；两道关各管各的，少了哪一道都不放。
+- 表外的写入照旧 `403`。三条不变量照旧成立。
+
+代码：`ADMIN_PORT_MEMBER_WRITES`、`_listed_write`、`_member_view_answer`、`_verify_admin_port`。
+
 ## 消费方怎么接
 
 用 `contracts/gateway.v1`：`include /etc/nginx/honeycomb/gate.inc;` 一行即受门保护并
@@ -810,6 +831,7 @@ docker compose exec auth python /app/auth_stub.py revoke-token 0000000000000000 
 | 2026-09-17 | v1 首版。契约文本从 `stub/auth_stub.py` 的实际行为反推得出 |
 | 2026-09-23 | 站点前缀（`contracts/gateway.v1` 第七节）：cookie `Path` 从固定 `/` 改为站点前缀（缺省仍是 `/`，未挂子路径的部署零变化）；占位实现加 `AUTH_BASE_PATH`；自带登录页从自己的地址推前缀，`next` 只接受前缀内地址 |
 | 2026-09-23 | **v1.1（纯追加）**：verify 的 `204` 可带 `X-Nexus-Tenant`，可回 `403`（登录了但没有可用租户）；新增 `GET /api/auth/me`，冻结最小形状 `{ok, user:{id, name}}`，`user.id` 等于 verify 的租户；login 请求体可带 `username`；login 可回 `429`；health 可带 `accounts` / `sharedPassword`；换实现清单加多用户与限次两条；安全约定加「只存哈希」「限次按网关看到的对端算」。占位实现加账号+密码（scrypt、账号文件、命令行管理、改密码/删账号作废会话），共享口令模式行为不变。引用改为按函数名，不再按行号 |
+| 2026-12-23 | **v1.11（纯追加，契约先行）**：管理端口上、管理员看着成员时多放行三处只能由管理员做的写入——`PUT api/core/agents/private-folders/allowed`、`POST api/core/agents/private-folders/decision`（仓主 2026-12-22：私人文件夹「管理员批准，看完整路径」）、`POST api/core/restore`（导入数据只留在管理端口）。不在管理端口上不放行。见「管理端口：只能由管理员做的写入」节 |
 | 2026-12-23 | **v1.10（纯追加，契约先行）**：管理端口与员工端口（仓主 2026-12-22 批准两端口设计与 `/admin/`、`8831`、`HONEYCOMB_ADMIN_BIND` 三个名字）。网关在每个请求上带 `X-Nexus-Port`；管理员账号（`AUTH_TEAM_ADMINS`）只在管理端口可用、员工账号只在员工端口可用；管理端口的会话 cookie 改名 `cockpit_admin_session`；登错端口回 `403 admin_account` / `employee_account`；`team*` 接口在员工端口 `404`、`tokens*` 在管理端口 `404`。不带端口头时与 v1.9 完全一样。见「管理端口与员工端口」节 |
 | 2026-12-23 | **v1.9（纯追加，契约先行）**：首次登录必须改密码（仓主 2026-12-23）。账号多一个 `mustChangePassword` 标记：网页建账号、管理员重设、命令行 `--must-change` 置上，自己改密码成功去掉；有标记时 login 照旧、`me` 多回 `mustChangePassword: true`、会话 cookie 与设备令牌过不了 verify（`401`）、`tokens` / `team` 各端点 `403 password_change_required`；`POST api/auth/password` 对所有账号新增 `422 same_password`；登录页多一个改密码表单。没有标记的账号响应与 v1.8 逐字节相同。三条不变量不变。见「首次登录必须改密码」节 |
 | 2026-12-22 | **v1.8（纯追加，契约先行）**：网页管账号（仓主 2026-12-22：「网页面板把基础功能都做上」）。新增 `POST api/auth/team/accounts`（建账号）、`.../disable`、`.../enable`、`.../password`（管理员重设成员密码），都只认会话 cookie、须 `application/json`，要求团队管理员；新增 `POST api/auth/password`（自己改密码，任何账号，错旧密码计入登录的失败限次）；账号多一个 `disabled` 标记，停用的账号不能登录、会话与设备令牌不再通过 verify，`GET api/auth/team` 的成员多 `disabled`；命令行 `users` 多一列、新增 `disable` / `enable`。没设 `AUTH_TEAM_ADMINS` 时只有 `api/auth/password` 是新的。三条不变量不变。见「团队：管理员管账号；自己改密码」节 |

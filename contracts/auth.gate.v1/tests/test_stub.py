@@ -2632,6 +2632,57 @@ def test_admin_side_viewing_follows_v16_and_v17_through_admin_cookies(ports, use
     assert resp[0] == 204 and _cookie_names(resp) == [ADMIN_VIEW] and "Max-Age=0" in dict(resp[1])["Set-Cookie"]
 
 
+ADMIN_PORT_WRITES = [("PUT", "/api/core/agents/private-folders/allowed"), ("POST", "/api/core/agents/private-folders/decision"),
+                     ("POST", "/api/core/restore")]
+
+
+def _viewing_bob(stub, side, users):
+    """alice 在这一边登录并开始看 bob；返回带两个 cookie 的串。"""
+    _, session, _ = _in(stub, side, "alice")
+    resp = _side_raw(stub, side, "POST", "/api/auth/team/view", {"user": _ids(users)["bob"]}, cookie=session)
+    assert resp[0] == 204
+    return f"{session}; {next(v for k, v in resp[1] if k.lower() == 'set-cookie').split(';')[0]}"
+
+
+def test_admin_only_writes_are_allowed_only_on_the_admin_side_while_viewing(ports, users):
+    ids = _ids(users)
+    both = _viewing_bob(ports, ADMIN_SIDE, users)
+    for method, uri in ADMIN_PORT_WRITES:
+        for target in (uri, uri + "?dryRun=true"):
+            status, h = _check(ports, ADMIN_SIDE, both, method, target)
+            assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["bob"], False), (method, target)
+    refused = [("POST", "/api/core/agents/private-folders/allowed"), ("PUT", "/api/core/agents/private-folders/decision")]
+    refused += [("PUT", "/api/core/restore"), ("DELETE", "/api/core/restore"), ("POST", "/api/core/restore/"), ("POST", "/api/core/restore/x"),
+                ("POST", "/api/core/Restore"), ("POST", "/api/core/%72estore"), ("POST", "//api/core/restore"),
+                ("POST", "/api/core/agents/private-folders"), ("POST", "/api/core/agents/private-folders/withdraw"),
+                ("POST", "/api/core/agents/private-usage"), ("PUT", "/api/core/agents/private-folders/allowed/"),
+                ("POST", "/api/core/agents/private-folders/decision/x"), ("DELETE", "/api/core/agents/private-folders/allowed")]
+    for method, uri in refused:
+        assert _check(ports, ADMIN_SIDE, both, method, uri)[0] == 403, (method, uri)
+    # 没在看成员：管理端口上也不放
+    _, alone, _ = _in(ports, ADMIN_SIDE, "alice")
+    for method, uri in ADMIN_PORT_WRITES:
+        assert _check(ports, ADMIN_SIDE, alone, method, uri)[0] == 403, (method, uri)
+
+
+def test_admin_only_writes_are_refused_without_the_admin_port(team, users):
+    """没有端口头（单端口的组装）：管理员看着成员也不放这三处，v1.7 的三处照旧。"""
+    _, both, ids = _start_viewing(team, users)
+    for method, uri in ADMIN_PORT_WRITES:
+        assert _verify(team, both, method, uri)[0] == 403, (method, uri)
+    assert _verify(team, both, "PUT", "/api/core/activity/settings")[0] == 204
+
+
+def test_admin_only_writes_are_refused_for_employees_on_the_employee_side(ports, users):
+    _, bob, _ = _in(ports, EMPLOYEE_SIDE, "bob")
+    for method, uri in ADMIN_PORT_WRITES:  # 员工自己的会话：照 v1.9，人的会话什么都能写——这道门不拦，拦它的是后端按端口头判的那一道
+        assert _check(ports, EMPLOYEE_SIDE, bob, method, uri)[0] == 204, (method, uri)
+    token = _mint_token(ports, "bob", scope="read")
+    for method, uri in ADMIN_PORT_WRITES:  # 只读令牌照范围表拒
+        h = [("Authorization", f"Bearer {token}"), ("X-Original-Method", method), ("X-Original-URI", uri)]
+        assert _side_raw(ports, EMPLOYEE_SIDE, "GET", "/api/auth/verify", headers=h)[0] == 403, (method, uri)
+
+
 def test_admin_side_with_a_base_path(users):
     s = Stub({**users, "AUTH_TEAM_ADMINS": "alice", "AUTH_BASE_PATH": "/Cockpit/"})
     try:
