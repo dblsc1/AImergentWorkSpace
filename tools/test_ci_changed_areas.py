@@ -42,6 +42,7 @@ def test_build_files_and_assembly_paths_bring_the_container_jobs_along():
     assert _on("deploy/nginx/templates/default.conf.template") == {"installer", "assembly", "agent"}
     assert _on("contracts/auth.gate.v1/stub/auth_stub.py") == {"installer", "assembly"}
     for frontend in ("contracts/auth.gate.v1/stub/team/index.html", "contracts/auth.gate.v1/tests/test_team_page.py",
+                     "contracts/auth.gate.v1/stub/web/login.js", "contracts/auth.gate.v1/tests/test_login_page.py",
                      "modules/nginx-docker/static/navbar.js", "modules/hive/code/frontend/mini.html", "modules/ring/x.js",
                      "modules/assistant/code/frontend/auto.html", "modules/desktop-pet/manifest.json", "contracts/design/tokens.css"):
         assert _on(frontend) == {"pages", "installer", "assembly"}, frontend

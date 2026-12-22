@@ -103,6 +103,93 @@
       .catch(function () {});
   }
 
+  /**
+   * v1.9：登录成功后问 api/auth/me。账号带 mustChangePassword（管理员定的密码）就换成改密码表单，
+   * 否则照旧跳去 next。问不到（网络、非 200）就当没有标记——跳转，门后面自会拦。
+   * 口令只放在 pendingUser / pendingPassword 这两个闭包变量里：不写存储、不写属性。
+   */
+  var pendingUser = "";
+  var pendingPassword = "";
+  var changeForm = document.getElementById("change-form");
+  var oldRow = document.getElementById("old-row");
+  var oldInput = document.getElementById("old-password");
+  var newInput = document.getElementById("new-password");
+  var againInput = document.getElementById("again-password");
+  var changeButton = document.getElementById("change-submit");
+
+  function askMe() {
+    return fetch(BASE + "api/auth/me", { credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .catch(function () { return null; });
+  }
+
+  function showChangeForm(username, password) {
+    pendingUser = username;
+    pendingPassword = password;
+    clearError();
+    form.hidden = true;
+    changeForm.hidden = false;
+    oldRow.hidden = password !== "";
+    (password !== "" ? newInput : oldInput).focus();
+  }
+
+  function continueAfterLogin(username, password) {
+    return askMe().then(function (me) {
+      if (me && me.mustChangePassword === true) {
+        showChangeForm(username, password);
+        return;
+      }
+      window.location.href = targetAfterLogin();
+    });
+  }
+
+  function clearChangeInputs() {
+    oldInput.value = "";
+    newInput.value = "";
+    againInput.value = "";
+  }
+
+  function changeErrorLine(status, code) {
+    if (status === 429) return "错的次数太多，请过一刻钟再试。";
+    if (code === "weak_password") return "密码至少 8 位";
+    if (code === "same_password") return "新密码不能和原来的一样";
+    if (code === "wrong_password") return "当前密码不对";
+    return "修改失败，请稍后重试。";
+  }
+
+  changeForm.addEventListener("submit", function (event) {
+    event.preventDefault();
+    clearError();
+    var oldPassword = pendingPassword !== "" ? pendingPassword : oldInput.value;
+    var fresh = newInput.value;
+    var again = againInput.value;
+    clearChangeInputs();
+    if (fresh !== again) {
+      showError("两次输入的新密码不一样。");
+      return;
+    }
+    changeButton.disabled = true;
+    fetch(BASE + "api/auth/password", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ old: oldPassword, new: fresh }),
+    }).then(
+      function (response) {
+        if (response.status === 204) {
+          pendingPassword = "";
+          return submitLogin(pendingUser, fresh);
+        }
+        return response.json().catch(function () { return {}; }).then(function (body) {
+          showError(changeErrorLine(response.status, body && body.error));
+        });
+      },
+      function () { showError("网络异常，请检查连接后重试。"); }
+    ).finally(function () {
+      changeButton.disabled = false;
+    });
+  });
+
   function submitLogin(username, password) {
     return fetch(BASE + "api/auth/login", {
       method: "POST",
@@ -115,8 +202,7 @@
     }).then(
       function (response) {
         if (response.status === 204) {
-          window.location.href = targetAfterLogin();
-          return;
+          return continueAfterLogin(username, password);
         }
         if (response.status === 401) {
           showError(accountsOn ? "账号或密码不对，请重新输入。" : "口令不对，请重新输入。");
@@ -146,6 +232,11 @@
   }
 
   detectMode();
+
+  // 带着管理员设的密码的会话还在（上次没改完就关了页面）：直接显示改密码表单，要自己再输当前密码
+  askMe().then(function (me) {
+    if (me && me.mustChangePassword === true && me.user) showChangeForm(me.user.name || "", "");
+  });
 
   form.addEventListener("submit", function (event) {
     event.preventDefault();

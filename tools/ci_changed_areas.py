@@ -32,8 +32,10 @@ MODULE_AREAS = {
     "modules/desktop-pet/": FRONTEND,
     "modules/nginx-docker/": FRONTEND,
     "contracts/design": FRONTEND,                     # 设计 tokens（.md 与 .css）：「ring 令牌兜底」读它
-    "contracts/auth.gate.v1/stub/team/": FRONTEND,      # 团队页：浏览器测试在「assistant 页面测试」里跑
+    "contracts/auth.gate.v1/stub/team/": FRONTEND,      # 团队页
+    "contracts/auth.gate.v1/stub/web/": FRONTEND,       # 登录页；两页的浏览器测试都在「assistant 页面测试」里跑
     "contracts/auth.gate.v1/tests/test_team_page.py": FRONTEND,
+    "contracts/auth.gate.v1/tests/test_login_page.py": FRONTEND,
     "contracts/": {"installer", "assembly"},
     "tools/": {"installer", "assembly"},
     "deploy/": {"installer", "assembly", "agent"},

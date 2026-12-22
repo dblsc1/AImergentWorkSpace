@@ -271,9 +271,9 @@ jobs:
       - name: 待批准页 + 自动记录页（modules/assistant：聊天、待确认建议、检测设置、分类规则）
         # 单独一次 pytest（两套 conftest 各管各的）。
         run: python -m pytest ../../../../assistant/code/frontend/tests -q -rs
-      - name: 团队页的账号区（contracts/auth.gate.v1/stub/team）
+      - name: 团队页的账号区与登录页的改密码表单（contracts/auth.gate.v1/stub/team、stub/web）
         # 页面是静态文件，接口在浏览器侧桩掉；测试文件在认证契约目录里，没装 playwright 的 job 里它自己跳过。
-        run: python -m pytest ../../../../../contracts/auth.gate.v1/tests/test_team_page.py -q -rs
+        run: python -m pytest ../../../../../contracts/auth.gate.v1/tests/test_team_page.py ../../../../../contracts/auth.gate.v1/tests/test_login_page.py -q -rs
 
   hive-e2e:
     needs: changed-areas

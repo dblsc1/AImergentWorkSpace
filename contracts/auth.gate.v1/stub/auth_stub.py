@@ -3,7 +3,7 @@
 
 这是什么
   开源版 HoneyComb 需要一道登录门，但不该捆绑任何真实账号系统。
-  本文件用标准库实现 `auth.gate.v1`（v1.8）契约的端点，零第三方依赖、零数据库。
+  本文件用标准库实现 `auth.gate.v1`（v1.9）契约的端点，零第三方依赖、零数据库。
   契约原文：<总入口>/contracts/auth.gate.v1/contract.md
 
 两种登录，可以同时开
@@ -25,7 +25,7 @@
     AUTH_USERS_FILE=./users.json python3 auth_stub.py adduser alice   # 加账号
     AUTH_USERS_FILE=./users.json python3 auth_stub.py                 # 账号模式
     # 本机 HTTP 调试还要加：AUTH_COOKIE_SECURE=false
-  账号命令：adduser <名字> [--id <租户id>] / passwd <名字> / deluser <名字> / disable <名字> / enable <名字> / users
+  账号命令：adduser <名字> [--id <租户id>] [--must-change] / passwd <名字> [--must-change] / deluser <名字> / disable <名字> / enable <名字> / users
   密码从终端读两遍；非终端（脚本）从标准输入读一行。
   设备令牌（v1.2）：token [<名字>] [--scope report|read|write] [--name <备注>] 打印一个新令牌 /
   revoke [<名字>] 作废这个身份的全部令牌 / revoke-token <令牌 id> 只作废这一个 / tokens [<名字>] 列出
@@ -108,6 +108,11 @@ TOKEN2_PREFIX = "hct2"  # v1.4：签名里带范围、令牌 id、到期时刻�
 SCOPES = ("report", "read", "write")  # 严格嵌套：后一个包含前一个
 MAX_LABEL = 64
 MAX_TOKENS = 100  # 每个身份名下未到期的 hct2 令牌上限（吊销 = 删记录，立即腾出名额）
+# v1.9 暂定的名字（仓主确认前可能改）：账号标记与 me 字段、两个错误码、命令行选项——各只在这里写一次
+MUST_CHANGE_KEY = "mustChangePassword"
+ERR_PASSWORD_CHANGE_REQUIRED = "password_change_required"
+ERR_SAME_PASSWORD = "same_password"
+CLI_MUST_CHANGE = "--must-change"
 MAX_ACCOUNTS = 200  # v1.8：网页建账号的上限（账号文件里至多这么多个）
 MAX_TOKENS_TOTAL = 1000  # 全部身份加起来的上限：令牌文件与内存视图有硬顶，不随身份数（含已删账号的残留）无限长
 TOKEN_ID_RE = re.compile(r"^[0-9a-f]{16}$")
@@ -156,7 +161,7 @@ REPORT_RE = re.compile(re.escape(BASE_PATH) + r"api/core/agents/(?:start|[A-Za-z
 
 
 # ── 账号文件 ─────────────────────────────────────────────────────
-# {"users": {"<名字>": {"id": 租户, "salt": hex, "hash": hex, "sess": hex, "disabled": true（可无）}}}
+# {"users": {"<名字>": {"id": 租户, "salt": hex, "hash": hex, "sess": hex, "disabled": true（可无）, "mustChangePassword": true（可无）}}}
 # sess 是这个账号的会话盐：改密码、删账号都换掉它，旧 cookie 的签名随之作废。
 
 def _hash(password: str, salt: bytes) -> str:
@@ -486,6 +491,7 @@ class Accounts:
     def __init__(self) -> None:
         self.by_id: dict[str, tuple[str, str]] = {}
         self.disabled: frozenset = frozenset()  # v1.8：停用账号的租户 id；与 by_id 同一次读出
+        self.must_change: frozenset = frozenset()  # v1.9：须改密码的账号的租户 id；与 by_id 同一次读出
         self.known = False
         self._mtime = None
 
@@ -500,7 +506,7 @@ class Accounts:
                 # 只开共享口令时账号文件本来就不存在：当成空，别每 2 秒报一次错（Windows 验收）。
                 # 但读成功过账号之后文件没了：沿用旧视图（删文件不能让门退回匿名）
                 if not self.by_id:
-                    self.by_id, self.disabled, self.known, self._mtime = {}, frozenset(), True, None
+                    self.by_id, self.disabled, self.must_change, self.known, self._mtime = {}, frozenset(), frozenset(), True, None
                 return
             mtime = (st.st_mtime_ns, st.st_ino, st.st_size)
             if mtime == self._mtime:
@@ -511,6 +517,7 @@ class Accounts:
                 raise ValueError("users file")
             by_id = {u["id"]: (name, u["sess"]) for name, u in users.items()}
             self.disabled = frozenset(u["id"] for u in users.values() if u.get("disabled") is True)
+            self.must_change = frozenset(u["id"] for u in users.values() if u.get(MUST_CHANGE_KEY) is True)
             self.by_id, self.known, self._mtime = by_id, True, mtime  # 先放账号再放 known：中途被读到也只会更严
         except Exception as e:  # 文件坏了：保留上一份视图，别把所有人踢下线
             if not self.by_id:
@@ -607,7 +614,7 @@ def issue_view_cookie_value(admin: str, member: str, sess: str, now: int | None 
 def viewed_member(view_value: str, admin: str, by_id: dict, now: int | None = None) -> tuple[str, str] | None:
     """管理员 admin 当前在看的成员 (id, 名字)；任何一处存疑都是 None（= 当没有这个 cookie）。不做 IO、不抛。"""
     try:
-        if not view_value or not is_team_admin(admin, by_id):
+        if not view_value or not is_team_admin(admin, by_id) or admin in ACCOUNTS.must_change:  # v1.9：须改密码的管理员发的看成员 cookie 作废
             return None
         payload, _, sig = view_value.rpartition("~")
         exp_str, cookie_admin, member = payload.split("~")
@@ -738,7 +745,7 @@ def device_identity(token: str, now: int | None = None) -> tuple[str, str] | Non
             return None
         if tenant:
             known = ACCOUNTS.by_id.get(tenant)
-            if known is None or tenant in ACCOUNTS.disabled:  # 账号删了 / 停用了（v1.8）
+            if known is None or tenant in ACCOUNTS.disabled or tenant in ACCOUNTS.must_change:  # 账号删了 / 停用了（v1.8）/ 须改密码（v1.9）
                 return None
             sess = known[1]
         elif PASSWORD:
@@ -796,7 +803,7 @@ def _verify(headers) -> tuple[int, dict]:
     if cookie or auths or _has_cookie(headers.get("Cookie")):  # 出示了就不降级：空 cookie / 空 Authorization 也是 401，不是匿名
         by_id = ACCOUNTS.by_id  # 同一份快照：下面的管理员判断与取成员名不会跨过一次刷新
         tenant = token_tenant(cookie, by_id=by_id)
-        if tenant is None:
+        if tenant is None or tenant in ACCOUNTS.must_change:  # v1.9：须改密码的账号，会话到不了任何页面与接口
             return 401, {}
         member = viewed_member(_cookie_value(headers.get("Cookie"), VIEW_COOKIE_NAME), tenant, by_id)
         if member is not None:  # v1.6：管理员在只读地看这个成员——只放 GET / HEAD，接口只放 read 能读的那两处
@@ -957,6 +964,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True, "user": {"id": LOCAL_TENANT, "name": "local"}})
             elif known := ACCOUNTS.by_id.get(tenant):
                 out = {"ok": True, "user": {"id": tenant, "name": known[0]}}
+                if tenant in ACCOUNTS.must_change:
+                    out[MUST_CHANGE_KEY] = True
                 member = viewed_member(_cookie_value(self.headers.get("Cookie"), VIEW_COOKIE_NAME), tenant, ACCOUNTS.by_id)
                 if member:
                     out["viewing"] = {"id": member[0], "name": member[1]}
@@ -1021,6 +1030,13 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return body
 
+    def _password_change_required(self, tenant: str) -> bool:
+        """v1.9：这个账号须先改密码就回 403 并返回 True。认出调用者之后立刻问，先于该端点任何别的检查。"""
+        if tenant not in ACCOUNTS.must_change:
+            return False
+        self._json(403, {"ok": False, "error": ERR_PASSWORD_CHANGE_REQUIRED})
+        return True
+
     def _tokens(self, revoke: bool) -> None:
         """登录了的网页用户给自己发 / 吊销设备令牌 —— Windows 用户不必碰 docker 命令行。
 
@@ -1040,6 +1056,8 @@ class Handler(BaseHTTPRequestHandler):
         tenant = token_tenant(_cookie_value(self.headers.get("Cookie")), by_id=by_id)
         if tenant is None:
             self._json(401, {"ok": False, "error": "not_logged_in"})
+            return
+        if self._password_change_required(tenant):
             return
         name = body.get("name", body.get("label", ""))  # label 是 v1.2 的叫法，照收
         if not isinstance(name, str) or len(name) > MAX_LABEL or any(ord(c) < 32 or ord(c) == 127 for c in name):
@@ -1085,6 +1103,8 @@ class Handler(BaseHTTPRequestHandler):
         tenant = token_tenant(_cookie_value(self.headers.get("Cookie")), by_id=by_id)
         if tenant is None:
             self._json(401, {"ok": False, "error": "not_logged_in"})
+        elif self._password_change_required(tenant):
+            pass
         elif not is_team_admin(tenant, by_id):
             self._json(403, {"ok": False, "error": "not_team_admin"})
         else:
@@ -1179,7 +1199,7 @@ class Handler(BaseHTTPRequestHandler):
             tenant = "u_" + secrets.token_hex(8)
             while tenant in taken:
                 tenant = "u_" + secrets.token_hex(8)
-            users[name] = {"id": tenant, **fresh}
+            users[name] = {"id": tenant, **fresh, MUST_CHANGE_KEY: True}
             return 201, {"ok": True, "user": {"id": tenant, "name": name}}
         self._answer(*self._account_write(change))
 
@@ -1228,6 +1248,7 @@ class Handler(BaseHTTPRequestHandler):
             if found is None:
                 return 404, {"ok": False, "error": "no_such_member"}
             found.update(fresh)
+            found[MUST_CHANGE_KEY] = True
             return 204, None
         self._answer(*self._account_write(change))
 
@@ -1258,9 +1279,12 @@ class Handler(BaseHTTPRequestHandler):
                 return 401, {"ok": False, "error": "not_logged_in"}
             if not isinstance(old, str) or not hmac.compare_digest(_hash(old, bytes.fromhex(me["salt"])), me["hash"]):
                 return 403, {"ok": False, "error": "wrong_password"}
+            if new == old:
+                return 422, {"ok": False, "error": ERR_SAME_PASSWORD}
             if not fresh:
                 return 422, {"ok": False, "error": "weak_password"}
             me.update(fresh)
+            me.pop(MUST_CHANGE_KEY, None)
             return 204, None
         code, payload = self._account_write(change)
         if code == 403:
@@ -1276,6 +1300,8 @@ class Handler(BaseHTTPRequestHandler):
         tenant = self._tenant()
         if tenant is None:
             self._json(401, {"ok": False, "error": "not_logged_in"})
+        elif self._password_change_required(tenant):
+            pass
         elif not TOKENS_FILE or not SECRET_FROM_ENV:
             self._json(503, {"ok": False, "error": "tokens_disabled"})
         else:
@@ -1354,9 +1380,11 @@ def cli(argv: list[str]) -> None:
     # 密码先读（别让人打字时占着锁），读—改—写整段再持锁：两条命令同时跑
     # （deluser 与 passwd），后写的那个会拿旧快照覆盖掉先写的——删掉的账号复活、
     # 该作废的会话不作废（Codex 审核）。
+    must_change = CLI_MUST_CHANGE in argv
+    argv = [a for a in argv if a != CLI_MUST_CHANGE]
     pw = _read_password() if argv[0] in ("adduser", "passwd") and len(argv) > 1 else ""
     with _locked(USERS_FILE):
-        _cli(argv, pw)
+        _cli(argv, pw, must_change)
 
 
 def _token_cli(cmd: str, args: list[str]) -> None:
@@ -1425,12 +1453,13 @@ def _token_cli(cmd: str, args: list[str]) -> None:
                         "write": "能调 /api/core/* 与 /api/mcp/"}[scope] + "\n")
 
 
-def _cli(argv: list[str], pw: str) -> None:
+def _cli(argv: list[str], pw: str, must_change: bool = False) -> None:
     users = load_users()
     cmd, args = argv[0], argv[1:]
     if cmd == "users":
         for name, u in sorted(users.items()):
-            print(f"{name}\t{u['id']}" + ("\tdisabled" if u.get("disabled") else ""))
+            off, flagged = u.get("disabled"), u.get(MUST_CHANGE_KEY)
+            print(f"{name}\t{u['id']}" + ("\tdisabled" if off else "") + (("" if off else "\t") + "\t" + MUST_CHANGE_KEY if flagged else ""))
         return
     if not args:
         sys.exit(f"用法：{cmd} <名字>")
@@ -1445,12 +1474,18 @@ def _cli(argv: list[str], pw: str) -> None:
             sys.exit(f"❌ 租户 id {tenant!r} 不合格式或已被占用")
         users[name] = {"id": tenant}
         _set_password(users[name], pw)
+        if must_change:
+            users[name][MUST_CHANGE_KEY] = True
         save_users(users)
         print(f"✅ 已加 {name}（租户 {tenant}）")
     elif cmd == "passwd":
         if name not in users:
             sys.exit(f"❌ 没有 {name}")
         _set_password(users[name], pw)
+        if must_change:
+            users[name][MUST_CHANGE_KEY] = True
+        else:
+            users[name].pop(MUST_CHANGE_KEY, None)
         save_users(users)
         print(f"✅ 已改 {name} 的密码；它已登录的会话 {RELOAD_EVERY:g} 秒内失效")
     elif cmd in ("disable", "enable"):
