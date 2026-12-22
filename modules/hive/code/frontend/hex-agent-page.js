@@ -104,16 +104,25 @@
   function dayTicks(L) {
     return L.days.map(function (d) { return { x: d.x0, w: d.w, label: d.today ? "今天" : "周" + WEEK[new Date((d.start + d.end) / 2).getDay()] }; });
   }
+  // token 用量（「三十七」）：运行带的 tokens 是它开始以来的累计值；一条运行的合计 = 输入 + 输出（缓存、推理是其中的一部分，不另加）
+  function fmtTokens(n) { return n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 1 : 2) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e5 ? 0 : 1) + "k" : String(n); }
+  function tokensText(t, model) {
+    var parts = ["输入 " + fmtTokens(t.input) + (t.cachedInput ? "（缓存 " + fmtTokens(t.cachedInput) + "）" : ""),
+      "输出 " + fmtTokens(t.output) + (t.reasoningOutput ? "（推理 " + fmtTokens(t.reasoningOutput) + "）" : "")].concat(model ? [model] : []);
+    return parts.join(" · ").replace(/） · /g, "）· ");   // 全角括号后面不再垫空格
+  }
+  function tokensOf(runs) { return (runs || []).reduce(function (n, r) { return n + (r.tokens ? r.tokens.input + r.tokens.output : 0); }, 0); }
   function summary(groups, runs) {
     var tt = Cs.totals({ agents: runs });
-    return { sec: tt.agentSec, peak: tt.peak, working: groups.filter(function (g) { return g.runs.some(function (r) { return live(r) && r.phase === "working"; }); }).length };
+    return { sec: tt.agentSec, peak: tt.peak, working: groups.filter(function (g) { return g.runs.some(function (r) { return live(r) && r.phase === "working"; }); }).length, tokens: tokensOf(runs) };
   }
   function fmtHm(sec) { var m = Math.round(Math.max(0, sec) / 60); return Math.floor(m / 60) + " 小时 " + m % 60 + " 分钟"; }
-  function subtitle(win, s) { return "agent " + win.label + "工作了 " + fmtHm(s.sec) + "，并行峰值 " + s.peak + "，现在有 " + s.working + " 个正在工作"; }
+  function tokensTail(s, sep) { return s.tokens ? sep + "token " + fmtTokens(s.tokens) : ""; }   // 没有运行报过用量就不出现
+  function subtitle(win, s) { return "agent " + win.label + "工作了 " + fmtHm(s.sec) + "，并行峰值 " + s.peak + "，现在有 " + s.working + " 个正在工作" + tokensTail(s, "，"); }
   // 混合页小字（「十七」1）：你 x · 代理 y [· 效率] · 代理并行峰值 n · 现在有 m 个正在工作
   function mixedSubtitle(humanSec, s) {
     var eff = Cs.efficiencyLine(humanSec, s.sec);
-    return "你 " + Cs.fmtHours(humanSec) + " · 代理 " + Cs.fmtHours(s.sec) + (eff ? " · " + eff.line : "") + " · 代理并行峰值 " + s.peak + " · 现在有 " + s.working + " 个正在工作";
+    return "你 " + Cs.fmtHours(humanSec) + " · 代理 " + Cs.fmtHours(s.sec) + (eff ? " · " + eff.line : "") + " · 代理并行峰值 " + s.peak + " · 现在有 " + s.working + " 个正在工作" + tokensTail(s, " · ");
   }
   // 窗口里干活最久的 tool（左上角头像用）；没有 = null
   function topTool(runs) {
@@ -144,7 +153,8 @@
       var start = r.startedAt ? ms(r.startedAt) : firstStart(r), end = r.running ? null : r.endedAt ? ms(r.endedAt) : lastEnd(r) || null;
       var stop = end != null ? end : r.lost && lastEnd(r) ? lastEnd(r) : now, segs = r.segments || [];
       return { runId: r.runId, start: start, end: end, sec: Math.max(0, (stop - start) / 1000), status: statusText(r), source: sourceText(r),
-        projectId: r.projectId || (segs.length && segs[segs.length - 1].projectId) || null, taskId: r.taskId || null };
+        projectId: r.projectId || (segs.length && segs[segs.length - 1].projectId) || null, taskId: r.taskId || null,
+        tokens: r.tokens || null, model: r.model || null };
     }).sort(function (a, b) { return b.start - a.start; });
   }
   // 只列活跃的（「二十」5）：一张卡里有一条运行 retained（后端按 lane_active 口径，v2.58）就列出；一条都没有的收进「其余 N 个」。已排好序的顺序不变
@@ -162,7 +172,7 @@
     return { projects: list, project: projectId || "", tasks: tasks, task: taskId && tasks.some(function (t) { return t.id === taskId; }) ? taskId : "" };
   }
 
-  var api = { splitRetained: splitRetained, statusText: statusText, sourceText: sourceText, durText: durText, historyOf: historyOf, placeOptions: placeOptions, windowOf: windowOf, scaleOf: scaleOf, pickRange: pickRange, dayTicks: dayTicks, mixedSubtitle: mixedSubtitle, groupRuns: groupRuns, segmentsOf: segmentsOf, focusSpans: focusSpans, currentProject: currentProject, rankGroups: rankGroups,
+  var api = { fmtTokens: fmtTokens, tokensText: tokensText, splitRetained: splitRetained, statusText: statusText, sourceText: sourceText, durText: durText, historyOf: historyOf, placeOptions: placeOptions, windowOf: windowOf, scaleOf: scaleOf, pickRange: pickRange, dayTicks: dayTicks, mixedSubtitle: mixedSubtitle, groupRuns: groupRuns, segmentsOf: segmentsOf, focusSpans: focusSpans, currentProject: currentProject, rankGroups: rankGroups,
     ticks: ticks, summary: summary, subtitle: subtitle, topTool: topTool, fmtHm: fmtHm, DEFAULT_HOURS: DEFAULT_HOURS, REFRESH_MS: REFRESH_MS };
 
   // ── 接线 ─────────────────────────────────────────────
@@ -347,7 +357,13 @@
       sp.setAttribute("aria-label", "项目"); st.setAttribute("aria-label", "任务");
       src.appendChild(mk("span", "ag-run-k", "信息来源")); src.appendChild(mk("span", "ag-run-v", h.source));
       own.appendChild(mk("span", "ag-run-k", "归属")); own.appendChild(sp); own.appendChild(st);
-      c.appendChild(top); c.appendChild(src); c.appendChild(own); fillRun(c, h);
+      c.appendChild(top); c.appendChild(src);
+      if (h.tokens) {   // 报过用量的运行才有这一行（「三十七」）
+        var use = mk("div", "ag-run-row ag-run-tokens");
+        use.appendChild(mk("span", "ag-run-k", "token")); use.appendChild(mk("span", "ag-run-v", tokensText(h.tokens, h.model)));
+        c.appendChild(use);
+      }
+      c.appendChild(own); fillRun(c, h);
       return c;
     }
     function paintDetail() {

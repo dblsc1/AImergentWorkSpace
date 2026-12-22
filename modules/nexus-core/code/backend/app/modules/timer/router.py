@@ -320,6 +320,17 @@ def agent_place_rule_delete(agent: str) -> Response:
     return Response(status_code=204)
 
 
+def _moment_with_offset(v: str) -> str:
+    """``at``：合法 ISO8601 且带时区偏移（相位 v2.4、用量 v2.63 共用）。"""
+    try:
+        parsed = datetime.fromisoformat(v)
+    except ValueError as exc:
+        raise ValueError(f"at 不是合法 ISO8601：{v!r}") from exc
+    if parsed.tzinfo is None:
+        raise ValueError(f"at 缺少时区偏移：{v!r}")
+    return v
+
+
 class AgentPhaseIn(BaseModel):
     """v2.4。多了未知字段 → 422（extra=forbid）。"""
 
@@ -333,13 +344,7 @@ class AgentPhaseIn(BaseModel):
     @field_validator("at")
     @classmethod
     def _at_with_offset(cls, v: str) -> str:
-        try:
-            parsed = datetime.fromisoformat(v)
-        except ValueError as exc:
-            raise ValueError(f"at 不是合法 ISO8601：{v!r}") from exc
-        if parsed.tzinfo is None:
-            raise ValueError(f"at 缺少时区偏移：{v!r}")
-        return v
+        return _moment_with_offset(v)
 
 
 class AgentPhaseOut(BaseModel):
@@ -377,6 +382,53 @@ class AgentHeartbeatOut(BaseModel):
 def agent_heartbeat(runId: str, body: AgentHeartbeatIn | None = None) -> dict:  # noqa: N803 —— 路径参数名即契约
     """「我还活着」。runId 不存在 → 404（映射在 main.py）。"""
     return service.agent_heartbeat(runId, body.beatSource if body else None)
+
+
+class TokenCounts(BaseModel):
+    """v2.63。四个数都要给；都是这条运行开始以来的累计值。"""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    input: int = Field(ge=0, le=10**15)
+    cachedInput: int = Field(ge=0, le=10**15)
+    output: int = Field(ge=0, le=10**15)
+    reasoningOutput: int = Field(ge=0, le=10**15)
+
+    @model_validator(mode="after")
+    def _parts_within_wholes(self) -> "TokenCounts":
+        if self.cachedInput > self.input:
+            raise ValueError("cachedInput 不能大于 input（input 含命中缓存的部分）")
+        if self.reasoningOutput > self.output:
+            raise ValueError("reasoningOutput 不能大于 output（output 含推理）")
+        return self
+
+
+class AgentUsageIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    at: str = Field(max_length=64)
+    model: str | None = Field(default=None, min_length=1, max_length=64)
+    tokens: TokenCounts
+
+    @field_validator("at")
+    @classmethod
+    def _at_with_offset(cls, v: str) -> str:
+        return _moment_with_offset(v)
+
+
+class AgentUsageOut(BaseModel):
+    """``tokens`` = 服务端此刻记着的总数（各次上报里每个数的最大值）；运行已结束且从没报过为 null。"""
+
+    runId: str
+    applied: bool
+    reason: Literal["duplicate", "closed"] | None
+    tokens: TokenCounts | None
+
+
+@agents_router.post("/{runId}/usage", response_model=AgentUsageOut)
+def agent_usage(runId: str, body: AgentUsageIn) -> dict:  # noqa: N803 —— 路径参数名即契约
+    """at 超前 300s → 422；runId 不存在 → 404（映射都在 main.py）。"""
+    return service.agent_usage(runId, body.at, body.model, body.tokens.model_dump())
 
 
 @agents_router.post("/{runId}/stop", response_model=AgentStopOut)

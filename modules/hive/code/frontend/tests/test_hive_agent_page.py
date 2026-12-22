@@ -230,6 +230,23 @@ def _open_detail(st: Stage, name: str = "garden") -> Any:
     return d
 
 
+def test_runs_that_reported_usage_show_a_token_row_and_the_header_adds_the_total(browser, base) -> None:  # noqa: F811  三十七
+    def setup(st: Stage) -> None:
+        _detail_setup(st)
+        for r in st.time_lanes["agents"]:
+            if r["runId"] == "r1":
+                r.update(model="gpt-x", tokens={"input": 182340, "cachedInput": 150112, "output": 9120, "reasoningOutput": 3004})
+    with open_stage(browser, base, setup=setup) as st:
+        d = _open_detail(st)
+        assert st.page.locator("#agPage .ag-sub").inner_text().endswith("现在有 1 个正在工作，token 191k")     # 182340 + 9120
+        runs = d.locator(".ag-run")
+        assert runs.nth(1).get_attribute("data-run-id") == "r1"
+        row = runs.nth(1).locator(".ag-run-tokens")
+        assert row.locator(".ag-run-k").inner_text() == "token"
+        assert row.locator(".ag-run-v").inner_text() == "输入 182k（缓存 150k）· 输出 9.1k（推理 3.0k）· gpt-x"
+        assert runs.nth(0).locator(".ag-run-tokens").count() == 0                                           # r9 没报过用量：没有这一行
+
+
 def test_click_a_card_opens_a_detail_with_one_small_card_per_run_newest_first(browser, base) -> None:  # noqa: F811
     with open_stage(browser, base, setup=_detail_setup) as st:
         d = _open_detail(st)

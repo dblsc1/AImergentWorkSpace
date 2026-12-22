@@ -169,6 +169,7 @@ def lane_runs(user: str, *, now: Callable[[], datetime]) -> tuple[datetime, list
         base = {k: run.get(k) for k in ("runId", "agent", "tool", "model", "label", "taskId", "projectId",
                                         "beatSource", "beatCount", "cuts")}  # beatSource/beatCount v2.18；cuts v2.48（只算以后的切点）
         base["unverified"] = bool(run.get("unverified"))  # v2.19：匿名开的运行
+        base["tokens"] = agents.usage_totals(run.get("usage"))  # v2.63：到现在的用量；没报过 = None
         base["match"] = run.get("match")  # v2.13：activity 的「窗口 ↔ 代理会话」要认它；views/lanes 不回出
         if "closing" in run:
             data, ended = agents.snapshot_data(run)

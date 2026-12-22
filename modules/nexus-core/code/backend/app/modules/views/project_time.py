@@ -144,6 +144,7 @@ def get_time_lanes(date_from: str | None, date_to: str | None, since: str | None
             "running": r["endTs"] is None, "lost": bool(r.get("lost")), "phase": phase_of({"phases": r.get("phases") or []}),
             "taskId": r.get("taskId"), "startedAt": _iso(r["startTs"]), "endedAt": _iso(r["endTs"]) if r["endTs"] else None,
             "outcome": r.get("outcome"), "beatSource": r.get("beatSource"), "unverified": bool(r.get("unverified")),
+            "model": r.get("model"), "tokens": r.get("tokens"),
             "attend": [{"start": _iso(c[0]), "end": _iso(c[1])} for i in r.get("interactions") or []
                        if i.get("kind") == "attend" and (c := _clip(datetime.fromisoformat(i["at"]), datetime.fromisoformat(i["until"]), start, end, now))]})
 

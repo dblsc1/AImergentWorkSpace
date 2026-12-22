@@ -50,7 +50,7 @@ const wk = A.ticks(now - 7 * 24 * 3600000, now); assert.strictEqual(wk.length, 7
 // 页头小字：并行峰值、现在在工作的卡数
 const all = [r1, r2, r3, run("r4", "k3", "p", [seg("10:40:00", "10:50:00")])];
 const sm = A.summary(A.groupRuns(all), all);
-assert.deepStrictEqual(sm, { sec: 3600 + 1800 + 1800 + 600, peak: 2, working: 1 });
+assert.deepStrictEqual(sm, { sec: 3600 + 1800 + 1800 + 600, peak: 2, working: 1, tokens: 0 });
 assert.strictEqual(A.subtitle(A.windowOf("hours", 3, now), sm), "agent 最近 3 小时工作了 2 小时 10 分钟，并行峰值 2，现在有 1 个正在工作");
 assert.strictEqual(A.subtitle(A.windowOf("day", 3, now), { sec: 3900, peak: 0, working: 0 }), "agent 今天工作了 1 小时 5 分钟，并行峰值 0，现在有 0 个正在工作");
 
@@ -107,6 +107,16 @@ assert.deepStrictEqual(hist.map((x) => x.sec), [3600, 1800, 3000, 900]);
 assert.deepStrictEqual(hist.map((x) => x.end), [null, null, t("09:40:00"), t("07:15:00")]);
 assert.deepStrictEqual(hist.map((x) => x.status), ["正在工作", "失联", "已结束", "已结束"]);
 assert.deepStrictEqual(hist.map((x) => x.projectId), ["p_c", "p_b", "p_a", "p_z"]); assert.deepStrictEqual(hist.map((x) => x.taskId), [null, null, "t1", null]);
+// token 用量（「三十七」）：没报过的运行不带；页头只在有人报过时才多一段；合计 = 输入 + 输出
+assert.deepStrictEqual(hist.map((x) => x.tokens), [null, null, null, null]);
+assert.deepStrictEqual(["0", "999", "1.0k", "9.1k", "182k", "1.23M", "12.3M"], [0, 999, 1000, 9120, 182340, 1234567, 12345678].map(A.fmtTokens));
+assert.strictEqual(A.tokensText({ input: 182340, cachedInput: 150112, output: 9120, reasoningOutput: 3004 }, "gpt-x"), "输入 182k（缓存 150k）· 输出 9.1k（推理 3.0k）· gpt-x");
+assert.strictEqual(A.tokensText({ input: 500, cachedInput: 0, output: 20, reasoningOutput: 0 }, null), "输入 500 · 输出 20");
+const tk = [run("u1", "k", "n", [seg("09:00:00", "09:30:00", "p_a")], { tokens: { input: 1000, cachedInput: 400, output: 200, reasoningOutput: 50 }, model: "gpt-x" }), run("u2", "k", "n", [seg("10:00:00", "10:30:00", "p_a")])];
+assert.strictEqual(A.summary(A.groupRuns(tk), tk).tokens, 1200);
+assert.strictEqual(A.subtitle(A.windowOf("day", 3, now), { sec: 3900, peak: 0, working: 0, tokens: 1200 }), "agent 今天工作了 1 小时 5 分钟，并行峰值 0，现在有 0 个正在工作，token 1.2k");
+assert.ok(A.mixedSubtitle(0, { sec: 0, peak: 0, working: 0, tokens: 2500000 }).endsWith("现在有 0 个正在工作 · token 2.50M"));
+assert.deepStrictEqual(A.historyOf(A.groupRuns(tk)[0], now).map((x) => [x.runId, x.tokens && x.tokens.input, x.model]), [["u2", null, null], ["u1", 1000, "gpt-x"]]);
 // 归属下拉：项目全列；任务不含未分类桶与已完成的，第一项「不挂任务」；当前任务已完成仍列出
 const pjs = [{ id: "p1", name: "数学", unclassifiedTaskId: "u1", tasks: [{ id: "u1", name: "未分类" }, { id: "a", name: "作业" }, { id: "b", name: "旧的", done: true }] }, { id: "p2", name: "钢琴", tasks: [] }];
 let po = A.placeOptions(pjs, "p1", "a");

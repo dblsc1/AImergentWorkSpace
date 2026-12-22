@@ -629,6 +629,9 @@ class TimeLanesAgent(_Strict):
     beatSource: str | None = None
     unverified: bool = False
     retained: bool = True  #: v2.58：按 lane_active 的口径此刻仍留存
+    # v2.63（追加，只读）：这条运行的模型与到现在的 token 用量；没报过用量为 null
+    model: str | None = None
+    tokens: dict[str, int] | None = None
 
 
 class TimeLanesOut(_Strict):

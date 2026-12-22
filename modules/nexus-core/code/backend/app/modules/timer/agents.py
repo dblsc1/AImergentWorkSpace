@@ -75,6 +75,16 @@ def ts(raw: str) -> datetime:
     return datetime.fromisoformat(raw)
 
 
+#: v2.63 用量的四个数（``agent.lane.v1``「用量」）
+USAGE_FIELDS = ("input", "cachedInput", "output", "reasoningOutput")
+
+
+def usage_totals(points) -> dict | None:
+    """这条运行的用量：各次上报里每个数的最大值（上报的是累计值）；没报过 = None。"""
+    pts = [p for p in points or [] if isinstance(p, dict)]
+    return {f: max(int(p.get(f) or 0) for p in pts) for f in USAGE_FIELDS} if pts else None
+
+
 def snapshot_data(snap: dict) -> tuple[dict, datetime]:
     """由关闭标记里定死的结束时刻与 outcome，把快照组装成事件 ``data``（v2.4 追加键在此）。
 
@@ -111,6 +121,9 @@ def snapshot_data(snap: dict) -> tuple[dict, datetime]:
     phases = [p for p in snap.get("phases") or [] if ts(p["at"]) <= ended]
     if phases:
         data["phases"] = phases
+    if snap.get("usage"):  # v2.63：每次上报原样带上，另给算好的总数；没报过就不出现
+        data["usage"] = snap["usage"]
+        data["tokens"] = usage_totals(snap["usage"])
     interactions = []
     for item in snap.get("interactions") or []:
         if ts(item["at"]) > ended:

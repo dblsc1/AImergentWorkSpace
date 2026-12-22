@@ -42,6 +42,7 @@ from ..events import service as events_service
 from ..events.schemas import SPEC
 from ..planner import service as planner_service
 from . import agent_phases as phases_impl
+from . import agent_usage as usage_impl
 from . import agent_name as name_impl
 from . import agent_place as place_impl
 from . import agents as agents_impl
@@ -368,6 +369,10 @@ def agent_stop(run_id: str, outcome: str, output: str | None, user: str | None =
 # v2.4（真身 agent_phases.py）：record_attend = activity 心跳的公开入口；list_lane_runs = views/lanes 读路径，不收超时
 def agent_phase(run_id: str, phase: str, at: str, detail: str | None, reply: bool) -> dict:
     return phases_impl.record_phase(run_id, phase, at, detail, reply, current_tenant(), now=_now)
+
+
+def agent_usage(run_id: str, at: str, model: str | None, tokens: dict[str, int]) -> dict:
+    return usage_impl.record(run_id, at, model, tokens, current_tenant(), now=_now)  # v2.63
 
 
 def agent_heartbeat(run_id: str, beat_source: str | None = None) -> dict:
