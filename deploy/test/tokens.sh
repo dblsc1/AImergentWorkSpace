@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # 设备令牌（auth.gate v1.2），从门外验：令牌能过网关调 /api/core/*，同一个令牌开不了
 # 页面；吊销（HTTP 与命令行）后旧令牌进不来。
-# 前提：同 accounts.sh（alice、bob 两个账号，密码都是 $1，站点已起好），另外 .env 里
+# 前提：同 accounts.sh（carol、bob 两个员工账号，密码都是 $1，站点已起好），另外 .env 里
 # 设了 AUTH_SECRET（没有固定密钥 auth 不发令牌）。在 deploy/ 下跑（命令行那段要用 compose）。
-# accounts.sh 先跑过的话还会顺带验令牌带着 alice 的租户（看得到 alice-only-zone）。
+# accounts.sh 先跑过的话还会顺带验令牌带着 carol 的租户（看得到 carol-only-zone）。
 #
 # 用法：deploy/test/tokens.sh <密码> [基址，缺省 http://127.0.0.1:8800]
 set -euo pipefail
@@ -20,7 +20,7 @@ code() {  # 令牌 路径 [curl 选项] → 状态码（不跟随跳转：被拒
 }
 
 "${C[@]}" -c "$A" -o /dev/null -X POST -H 'Content-Type: application/json' \
-  -d "{\"username\":\"alice\",\"password\":\"$PW\"}" "$BASE/api/auth/login"
+  -d "{\"username\":\"carol\",\"password\":\"$PW\"}" "$BASE/api/auth/login"
 TOK=$("${C[@]}" -b "$A" -X POST -H 'Content-Type: application/json' -d '{"label":"ci"}' \
   "$BASE/api/auth/tokens" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
 
@@ -30,9 +30,9 @@ check "同一个令牌开不了页面 /hive/" "$(code "$TOK" /hive/)" 302
 # nginx 按解码、规范化后的路径匹配 location（这条落到 /hive/），而 X-Original-URI 是原样
 # 的 /api/core/...：verify 必须自己识破，否则令牌借接口的外壳打开页面。
 check "绕路 /api/core/../../hive/ 也不行" "$(code "$TOK" /api/core/%2e%2e/%2e%2e/hive/ --path-as-is)" 302
-if "${C[@]}" -b "$A" "$BASE/api/core/planner/zones" | grep -q alice-only-zone; then
-  check "令牌带着 alice 的租户" \
-    "$("${C[@]}" -H "Authorization: Bearer $TOK" "$BASE/api/core/planner/zones" | grep -c alice-only-zone)" 1
+if "${C[@]}" -b "$A" "$BASE/api/core/planner/zones" | grep -q carol-only-zone; then
+  check "令牌带着 carol 的租户" \
+    "$("${C[@]}" -H "Authorization: Bearer $TOK" "$BASE/api/core/planner/zones" | grep -c carol-only-zone)" 1
 fi
 
 # detector.settings.v1：设备令牌只能读检测程序设置，改 / 删必须是人的会话。服务端靠「请求带没带
