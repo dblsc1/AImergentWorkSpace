@@ -151,11 +151,16 @@ def test_a_token_is_revoked_only_after_confirming(browser, base) -> None:  # noq
     with open_stage(browser, base, width=1600, setup=_day) as st:
         backend = _open_settings(st)
         st.page.wait_for_selector(".hs-item")
-        st.page.once("dialog", lambda d: d.dismiss())
-        st.page.click(".hs-item .hs-danger")
+        # 按钮用 dispatch_event 点，不按坐标点：上面三张卡的数据陆续到、版面在动，CI 上按坐标的那一下会点空，
+        # 确认框没弹出来，留下的「取消」处理器就把下一次的确认框也取消掉了（表现为列表等不到变空）。
+        asked: list[str] = []
+        st.page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+        st.page.locator(".hs-item .hs-danger").dispatch_event("click")
+        assert len(asked) == 1 and "吊销" in asked[0]
         assert backend.posts("auth/tokens/revoke") == [] and st.page.locator(".hs-item").count() == 1
-        st.page.once("dialog", lambda d: d.accept())
-        st.page.click(".hs-item .hs-danger")
+        st.page.once("dialog", lambda d: (asked.append(d.message), d.accept()))
+        st.page.locator(".hs-item .hs-danger").dispatch_event("click")
+        assert len(asked) == 2
         st.page.wait_for_function("() => document.querySelectorAll('.hs-item').length === 0")
         assert backend.posts("auth/tokens/revoke") == [("POST", "auth/tokens/revoke", {"tokenId": "aaaaaaaaaaaaaaaa"}, None)]
 
