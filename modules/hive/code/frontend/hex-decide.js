@@ -515,7 +515,6 @@
       var b = btn("hd-btn", "全部批准", "approve-all"); b.disabled = busyAct; row.appendChild(b);
       pcol.appendChild(row);
     });
-    var foot = el("a", "hd-foot", "去待批准页"); foot.href = BASE + "assistant/"; pcol.appendChild(foot);
     cols.appendChild(hcol); cols.appendChild(pcol); panel.appendChild(cols);
     hcol.scrollTop = scroll[1]; pcol.scrollTop = scroll[0];
     if (fkey) [].some.call(pcol.querySelectorAll(".hd-card"), function (n) { if (n.dataset.key === fkey) { n.focus({ preventScroll: true }); return true; } });

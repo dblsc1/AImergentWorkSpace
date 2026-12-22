@@ -84,9 +84,9 @@ def _post(path: str, body: dict, tenant: str | None, scope: str) -> dict:
 
 # direct_apply 被 nexus-core 拒绝时的 reason → 一句话（缺哪一条、去哪里打开）
 DIRECT_WHY = {
-    "agentDirectOff": "没有直接施加：账号的总开关「允许 AI 直接施加」没打开，请人到「自动记录」页的设置里打开；或去掉 direct_apply 改为提议。",
-    "windowsClassifyOff": "没有直接施加：分开关「窗口分类」没打开，请人到「自动记录」页的设置里打开；或去掉 direct_apply 改为提议。",
-    "honeycombRecordsOff": "没有直接施加：分开关「蜂巢记录」没打开，请人到「自动记录」页的设置里打开；或去掉 direct_apply 改为提议。",
+    "agentDirectOff": "没有直接施加：账号的总开关「允许 AI 直接施加」没打开，请人到蜂巢页右上角的「设置」里的「活动检测的权限」里打开；或去掉 direct_apply 改为提议。",
+    "windowsClassifyOff": "没有直接施加：分开关「窗口分类」没打开，请人到蜂巢页右上角的「设置」里的「活动检测的权限」里打开；或去掉 direct_apply 改为提议。",
+    "honeycombRecordsOff": "没有直接施加：分开关「蜂巢记录」没打开，请人到蜂巢页右上角的「设置」里的「活动检测的权限」里打开；或去掉 direct_apply 改为提议。",
     "needWriteScope": "没有直接施加：当前调用方没有 write 范围（要用可写令牌）；或去掉 direct_apply 改为提议。",
 }
 

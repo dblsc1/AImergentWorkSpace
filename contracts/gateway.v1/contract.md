@@ -274,6 +274,14 @@ auth.gate v1.4 让设备令牌带范围（`report` / `read` / `write`），并�
 - 目前只有手写组装（`deploy/`）与发布版网关镜像带这条路由；`install.sh add` 生成的组装还没有。
 - 新增环境变量 `AUTH_TEAM_ADMINS`（传给认证服务，缺省空 = 页面只显示「这个账号不是团队管理员」）。网关自己不读它。
 
+## 十二、「待批准」页与「自动记录」页退役（2026-12-22 追加，v0.6，纯追加）
+
+- 顶栏页签只剩「任务」：`window.HONEYCOMB_NAV.tabs` 里没有 `${HONEYCOMB_BASE_PATH}assistant/` 与 `${HONEYCOMB_BASE_PATH}auto/`。手写组装（`deploy/`）、发布版网关镜像与 `install.sh add` 生成的组装三者逐字相同；清单里不再声明这两个页签。
+- `${HONEYCOMB_BASE_PATH}assistant/` 与 `${HONEYCOMB_BASE_PATH}auto/` 下的任何路径（含不带末尾斜杠的 `assistant`、`auto`）都临时跳转 `302` 到 `${HONEYCOMB_BASE_PATH}hive/`，写法同「计时页并入蜂巢页」的 `timer`：不挂目录、不注入顶栏。跳转本身不过门，目标页 `hive/` 过门，所以未登录的人最终还是落到登录页。
+- 三份组装都做：手写的 `deploy/nginx/templates/default.conf.template`（发布版网关镜像直接用它）、生成器 `tools/generate.py`（模块清单里的 `retired_pages: [{prefix, to}]`，两个值都形如 `/名字/`）、发布版 `release/web.Dockerfile` 与 `deploy/docker-compose.yml` 不再把 `modules/assistant/code/frontend` 烤进或挂进网关。
+- 令牌与活动检测的权限搬到蜂巢页右上角「设置」，待批准的在右上角「AI 决策」（`hive.stage.v1`「三十八」）。第七节的子路径部署对这两个跳转同样生效。
+- **取代**：第八节与本契约其它地方凡把「待批准」页、「自动记录」页当作可访问页面的话。原有的 `/assistant/`、`/auto/` 页面源码留在 `modules/assistant/code/frontend/`，没有删除。
+
 ## 实现说明（不改接口）
 
 - **2026-09-30 · 上游运行期解析**（0.2.x 修复）：以前 `proxy_pass` 写死主机名，nginx 只在启动时解析一次；
@@ -296,3 +304,4 @@ auth.gate v1.4 让设备令牌带范围（`report` / `read` / `write`），并�
 - **2026-10-14 · 聊天后端可选，`AGENT_UPSTREAM` 缺省改为空（追加，v0.4）**：第二节表里 `AGENT_UPSTREAM` 的契约含义不变，只是开源版三份组装（手写、发布版、生成）的缺省值从 `agent:8030` 改为空；空值时 `api/agent/` 的 location 把上游改指必连不上的回环地址 `127.0.0.1:1`（用 `if` + `set`，改写阶段，在 `auth_request` 之前只改变量、不 `return`，所以未登录照旧 302），已登录回 502，全程不查 DNS。接口、路径、清头、缓冲、超时一字未改。
 - **2026-11-10 · 前端不再被浏览器启发式缓存（追加，v0.6）**：`inject.inc` 追加 `add_header Cache-Control "no-cache"`，
   include 了它的前端 location（蜂巢、待批准、自动记录、计时）里所有文件都按 ETag 先确认再用。接口、路径不变。
+- **2026-12-22 · 待批准页、自动记录页退役（追加，v0.6）**：新增第十二节。两个前缀 `302` 到蜂巢页，顶栏页签只剩「任务」，发布版网关镜像与源码版挂载不再带 assistant 目录；`/api/` 下所有接口不变。

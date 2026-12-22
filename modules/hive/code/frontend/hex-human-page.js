@@ -1,4 +1,4 @@
-// hive · hex-human-page.js —— 右上角「人」的页面：左边立绘 + 纵置三张卡（hive.stage.v1「十四」）。
+// hive · hex-human-page.js —— 右上角「人」的页面：左边立绘 + 纵置三张卡 + 「设置」卡（hive.stage.v1「十四」「三十八」）。
 // 上半是纯函数（给 hex-human-page.test.js 用），下半是 DOM（文字一律 textContent）。
 (function () {
   "use strict";
@@ -222,12 +222,14 @@
     var state = { kind: null, hours: DEFAULT_HOURS, expanded: false, hover: null }, lit = null, drawnFor = null, issues = [], poll = 0, dead = false, seq = 0;
     var first = (o.getLanes() || {}).human;
     var data = { humans: first ? [first] : [], blocks: [], coverFrom: Infinity };
-    var root = el("div", "hp"), figure = el("button", "hp-figure"), slot = el("span", "hp-figure-slot"), cards = el("div", "hp-cards");
+    var root = el("div", "hp"), figure = el("button", "hp-figure"), slot = el("span", "hp-figure-slot"), column = el("div", "hp-column"), cards = el("div", "hp-cards");
+    var settings = window.HexSettingsCard ? window.HexSettingsCard.create({}) : null;   // 第四张「设置」卡（「三十八」）：在 cards 外面，定时重画不动它
     figure.type = "button"; figure.setAttribute("aria-label", "更换我的形象"); figure.appendChild(slot);
     figure.addEventListener("click", function () { o.pickHuman(); });
     var tip = el("div", "hp-tip st-card"), links = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     tip.hidden = true; tip.setAttribute("role", "tooltip"); links.setAttribute("class", "hp-links"); links.setAttribute("aria-hidden", "true");
-    root.appendChild(figure); root.appendChild(cards); root.appendChild(links); root.appendChild(tip);
+    column.appendChild(cards); if (settings) column.appendChild(settings.el);
+    root.appendChild(figure); root.appendChild(column); root.appendChild(links); root.appendChild(tip);
 
     function colorOf(pid) { return (pid && o.projectColor(pid)) || ""; }
     function tint(node, pid) { var c = colorOf(pid); if (c) node.style.setProperty("--hp-c", c); return !!c; }
@@ -407,9 +409,9 @@
     update(true);
     return {
       el: root, update: function () { update(false); },
-      load: function () { load(); clearInterval(poll); poll = setInterval(load, POLL_MS); },
+      load: function () { load(); if (settings) settings.load(); clearInterval(poll); poll = setInterval(load, POLL_MS); },
       setIssues: function (list) { issues = list || []; update(true); },
-      destroy: function () { dead = true; clearInterval(poll); }
+      destroy: function () { dead = true; clearInterval(poll); if (settings) settings.destroy(); }
     };
   };
 })();
