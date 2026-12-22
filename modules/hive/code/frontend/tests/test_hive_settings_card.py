@@ -44,7 +44,10 @@ class Backend:
 
     @staticmethod
     def _reply(route: Any, status: int, body: Any) -> None:
-        route.fulfill(status=status, content_type="application/json", body="" if status == 204 else json.dumps(body, ensure_ascii=False))
+        if status == 204:   # 同真的服务端：没有 body、没有 Content-Type
+            route.fulfill(status=204)
+            return
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
 
     def _log(self, route: Any) -> tuple[Any, str]:
         r = route.request
@@ -161,6 +164,8 @@ def test_a_token_is_revoked_only_after_confirming(browser, base) -> None:  # noq
         st.page.once("dialog", lambda d: (asked.append(d.message), d.accept()))
         st.page.locator(".hs-item .hs-danger").dispatch_event("click")
         assert len(asked) == 2
+        st.page.wait_for_selector('[data-card="tokens"] .hs-msg:not([hidden])')
+        assert st.page.locator('[data-card="tokens"] .hs-msg').first.inner_text() == "已吊销。", backend.posts("auth/tokens/revoke")   # 不是这句就把页面说的原因带出来
         st.page.wait_for_function("() => document.querySelectorAll('.hs-item').length === 0")
         assert backend.posts("auth/tokens/revoke") == [("POST", "auth/tokens/revoke", {"tokenId": "aaaaaaaaaaaaaaaa"}, None)]
 
