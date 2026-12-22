@@ -13,9 +13,52 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  test-nexus-core:
-    name: nexus-core 测试
+  # 按改动范围决定跑哪些 job（tools/ci_changed_areas.py）。只改根目录的 .md 与 docs/：下面的 job 全跳过，这一轮十几秒结束；
+  # 只改一个后端模块：只跑它自己的测试；改前端模块：页面测试加安装器加起容器的几个 job；
+  # 动了构建文件、deploy/、release/、tools/、contracts/ 的实现：把安装器和起容器的 job 带上；认不出的路径全跑。
+  # 合并之后分支上的那一轮（push）照旧全跑，是兜底：PR 上被跳过的 job 在那里都会跑到。
+  changed-areas:
+    name: 改了哪些
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      nexus: ${{ steps.areas.outputs.nexus }}
+      mcp: ${{ steps.areas.outputs.mcp }}
+      agent: ${{ steps.areas.outputs.agent }}
+      pages: ${{ steps.areas.outputs.pages }}
+      ai_detector: ${{ steps.areas.outputs.ai_detector }}
+      installer: ${{ steps.areas.outputs.installer }}
+      assembly: ${{ steps.areas.outputs.assembly }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools
+      - name: 算范围
+        id: areas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --paginate \
+              --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt"
+          else
+            echo '<<push：全跑>>' > "$RUNNER_TEMP/changed.txt"   # 认不出的路径 = 全跑
+          fi
+          cat "$RUNNER_TEMP/changed.txt"
+          python tools/ci_changed_areas.py < "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
+
+  test-nexus-core:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.nexus == 'true'
+    # 2500 多条用例一台机器要跑近 2 分钟：按文件分 3 块并行，每块自己一个 mongo（tools/shard_test_files.py）。
+    name: nexus-core 测试 · ${{ matrix.shard }}/3
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]   # 改块数要同时改下面命令里的 3
     services:
       mongo:
         image: mongo:7
@@ -48,11 +91,16 @@ jobs:
           F2=tests/test_prune_orphan_events.py
           T1=test_t4_gate4_apply_deletes_exactly_one_and_rebuilds
           T2=test_p5_apply_deletes_only_orphans_and_rebuilds
+          files=$(python "$GITHUB_WORKSPACE/tools/shard_test_files.py" tests ${{ matrix.shard }} 3)
+          echo "$files"
           .venv/bin/python -m pytest -q \
             --deselect "$F1::$T1" \
-            --deselect "$F2::$T2"
+            --deselect "$F2::$T2" \
+            $files
 
   mcp:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.mcp == 'true'
     name: mcp 测试
     runs-on: ubuntu-latest
     defaults:
@@ -70,6 +118,8 @@ jobs:
           python -m pytest -q tests
 
   agent:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.agent == 'true'
     # 聊天后端（contracts/agent.chat.v1，modules/agent）。先在 runner 上跑不需要 opencode 的那部分，
     # 再按 compose 起镜像：真 opencode（镜像里钉死的版本）+ 假模型（内网服务名 fake-llm）+ 假 MCP，
     # 不要任何密钥。
@@ -104,6 +154,8 @@ jobs:
         run: docker compose -f docker-compose.yml -f test/agent.yml down -v
 
   hive-tests:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.pages == 'true'
     name: hive 前端测试
     runs-on: ubuntu-latest
     steps:
@@ -122,6 +174,8 @@ jobs:
         run: modules/hive/code/frontend/run_tests.sh
 
   ai-detector:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.ai_detector == 'true'
     name: ai-detector 测试
     runs-on: ubuntu-latest
     defaults:
@@ -147,6 +201,8 @@ jobs:
           done
 
   ring-tokens:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.pages == 'true'
     name: ring 令牌兜底
     runs-on: ubuntu-latest
     steps:
@@ -166,6 +222,8 @@ jobs:
           python3 modules/ring/code/frontend/tests/check_tokens_fallback.py modules/assistant/code/frontend/assistant.css
 
   ring-e2e:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.pages == 'true'
     name: ring 前端测试
     runs-on: ubuntu-latest
     defaults:
@@ -191,6 +249,8 @@ jobs:
   # （2026-12-22 实测：ring 155 秒、顶栏 7 秒、assistant 89 秒、hive 554 秒，合计近 14 分钟；别的 job 最长 4 分钟）。
   # 拆成各自的 job 并行跑；hive 那套再按文件分成 4 块（tools/shard_test_files.py）。依赖同 ring 那份 requirements.txt。
   assistant-e2e:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.pages == 'true'
     name: assistant 页面测试
     runs-on: ubuntu-latest
     defaults:
@@ -213,6 +273,8 @@ jobs:
         run: python -m pytest ../../../../assistant/code/frontend/tests -q -rs
 
   hive-e2e:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.pages == 'true'
     # hive 别的测试是 node 里的纯逻辑（上面的「hive 前端测试」）；这一套要浏览器、要看 DOM。
     name: hive 页面测试 · ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
@@ -240,6 +302,8 @@ jobs:
           python -m pytest $files -q -rs
 
   installer:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.installer == 'true'
     name: 安装器
     runs-on: ubuntu-latest
     steps:
@@ -276,6 +340,8 @@ jobs:
           done
 
   compose-smoke:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.assembly == 'true'
     # 真起一遍，从门外走：跳登录、登录、两个前端和它们引用的每个资源。
     # 手写的默认组装与 install.sh 生成的那份各跑一遍——「生成的等价于手写的」
     # 不能只靠比服务名，得真跑。
@@ -359,6 +425,8 @@ jobs:
         run: docker compose down -v
 
   accounts:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.assembly == 'true'
     # 占位认证的账号+密码登录（auth.gate v1.1）+ nexus-core 按租户分数据（v2.0），
     # 按 README「多个账号」那一节的步骤真起一遍：两个账号，数据互不可见。
     # 同一套栈再验设备令牌（v1.2）：令牌过网关只开 /api/core/*，开不了页面，吊销即失效。
@@ -396,6 +464,8 @@ jobs:
         run: docker compose down -v
 
   release-package:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.assembly == 'true'
     # 发布包（release/）在打标签之前就得证明装得起来：本地构建同样五张镜像，
     # 用发布出去的同一个安装脚本（sh 与 PowerShell 各一遍）从空目录装，再冒烟；
     # 再跑一次 sh = 升级路径，必须保留原来的 .env 与数据。
@@ -505,6 +575,8 @@ jobs:
           done
 
   release-ps51:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.assembly == 'true'
     # Windows 自带的 PowerShell 5.1：runner 上跑不了 Linux 容器，只能验到「装 docker 之前」：
     # 文件按 UTF-8 BOM 正确解码（中文不乱码）、5.1 能解析整个脚本、随机口令写法 5.1 有。
     # 下面这段 run 只许写 ASCII：runner 把它存成无 BOM 的临时 .ps1，5.1 会按 GBK/1252 读。
@@ -647,6 +719,8 @@ jobs:
           exit 0
 
   gateway-contract:
+    needs: changed-areas
+    if: needs.changed-areas.outputs.assembly == 'true'
     # contracts/gateway.v1 的冻结接口，从门外验：部署方只靠 override + .env
     # 换认证服务、关掉占位件、加一条受门保护的路由；客户端伪造的租户头到不了后端。
     name: 网关契约

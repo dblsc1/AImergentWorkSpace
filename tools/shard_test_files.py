@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""把一个目录下的 test_*.py 分成 N 块，打印第 K 块的文件名（CI 用：页面测试分几台机器并行跑）。
+"""把一个目录下的 test_*.py 分成 N 块，打印第 K 块的文件（带上给的目录；CI 用：一套测试分几台机器并行跑）。
 
     python tools/shard_test_files.py <目录> <第几块，从 1 起> <共几块>
 
@@ -40,7 +40,7 @@ def main(argv: list[str]) -> int:
     if not names:
         print(f"第 {index}/{count} 块是空的：{directory} 下的测试文件比块数少", file=sys.stderr)
         return 1
-    print(" ".join(names))
+    print(" ".join(str(directory / name) for name in names))
     return 0
 
 
