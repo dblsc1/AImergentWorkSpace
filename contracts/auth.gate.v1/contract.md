@@ -1,6 +1,8 @@
 # auth.gate.v1 —— 一道登录门（开放契约）
 
-> **契约 id**：`auth.gate.v1`。**当前版本 v1.6**（2026-12-22，纯追加，见文末变更记录）。
+> **契约 id**：`auth.gate.v1`。**当前版本 v1.7**（2026-12-22，纯追加，见文末变更记录）。
+>
+> **v1.7**：团队管理员看着某个成员时，可以替他改三处设置（账号级设置、设备的检测设置、「允许 AI 直接改分类规则」）；别的写入照旧不放。见「团队：管理员改成员的设置」节。
 >
 > **v1.6**：团队管理员（`AUTH_TEAM_ADMINS` 里的账号）可以切换到某个成员，**只读**地看那个成员的数据。见「团队：管理员只读看成员的数据」节。没设这个变量时一切不变。
 >
@@ -408,6 +410,31 @@ hct2.<签发时间戳>.<到期时间戳>.<纪元>.<范围>.<令牌 id>.<租户>.
 
 代码：`TEAM_ADMINS`、`is_team_admin`、`issue_view_cookie_value`、`viewed_member`、`_team_members`、`_team_view`、`_verify`（cookie 一支）。
 
+## 团队：管理员改成员的设置（v1.7，可选）
+
+仓主 2026-12-22 定：管理员要能替成员改设置。只在上一节「verify 的行为」那张表之前多看一步，别的一字不变。
+
+### 放行的三处（规范性）
+
+管理员带着有效的看成员 cookie（上一节的全部条件）时，下面三处写入按「以 M 的身份、人的会话」放行：`204`，带 `X-Nexus-Tenant: M`，**不带** `X-Nexus-Scope`——与人自己登录后的请求一样，后端的「只许人」守卫照常作数。
+
+| 方法（`X-Original-Method`） | 路径（`X-Original-URI` 里 `?` 之前的部分） | 是什么 |
+|---|---|---|
+| `PUT` | `<前缀>api/core/activity/settings` | 账号级设置（整份文档） |
+| `PUT`、`DELETE` | `<前缀>api/core/detector/settings` | 一台设备的检测设置（`?deviceId=`） |
+| `PUT` | `<前缀>api/core/detector/rules/ai-direct` | 「允许 AI 直接改分类规则」开关 |
+
+- 路径按**原样字节全匹配**：不解 `%XX`；结尾多一个 `/`、多一段、大小写不同都不算。方法只认网关转来的 `X-Original-Method`，缺了不算。
+- 表外的写入照上一节：`403`。读取不变：`GET` / `HEAD` 仍带 `X-Nexus-Scope: read`。
+- `activity/settings` 是整份文档，放行的是这份文档里的全部字段。
+- 令牌不在内：`<前缀>api/auth/tokens` 不经过 verify，按管理员自己的会话应答；管理员看不到、也发不了成员的令牌。
+
+### 失败方向
+
+v1.6 的实现不认这三处，只是少一个能力（`403`）。没设 `AUTH_TEAM_ADMINS` 时这一节不存在。三条不变量照旧成立。
+
+代码：`MEMBER_SETTINGS_WRITES`、`_member_settings_write`、`_verify`（cookie 一支）。
+
 ## 消费方怎么接
 
 用 `contracts/gateway.v1`：`include /etc/nginx/honeycomb/gate.inc;` 一行即受门保护并
@@ -627,7 +654,7 @@ docker compose exec auth python /app/auth_stub.py revoke-token 0000000000000000 
 | `AUTH_BASE_PATH` | ❌ | `/` | 站点前缀，cookie 的 `Path` 跟着它（compose 里 = `HONEYCOMB_BASE_PATH`）；设备令牌只认 `<它>api/core/`（v1.3 起加 `<它>api/mcp/`）。格式不对拒绝启动 |
 | `AUTH_TOKENS_FILE` | ❌ | 账号文件同目录的 `tokens.json`（compose 里 = `/data/tokens.json`，同一个数据卷；只开共享口令时也在） | 设备令牌的纪元文件（v1.2）。它与 `AUTH_USERS_FILE` 都没设 = 不发令牌 |
 | `AUTH_TOKEN_DAYS` | ❌ | `365` | 设备令牌有效期天数（v1.2） |
-| `AUTH_TEAM_ADMINS` | ❌ | 空（功能关） | （v1.6）逗号分隔的账号名，这些账号是团队管理员，能在 `<前缀>team/` 页只读地看别的账号的数据。见「团队」节 |
+| `AUTH_TEAM_ADMINS` | ❌ | 空（功能关） | （v1.6）逗号分隔的账号名，这些账号是团队管理员，能在 `<前缀>team/` 页只读地看别的账号的数据；（v1.7）并能替成员改三处设置。见「团队」两节 |
 | `AUTH_ANONYMOUS_REPORT` | ❌ | `true` | （v1.4）单人模式下不带凭据的请求能不能上报代理运行。**开着 = 能连到端口的人都能往泳道里加记录（读不到任何东西）**；端口对外开放时设 `false`。有账号时它不起作用（匿名一律 `401`） |
 
 **限次**：同一对端 15 分钟内错 10 次，之后 `429` 直到窗口滑过去。只数失败。
@@ -642,6 +669,7 @@ docker compose exec auth python /app/auth_stub.py revoke-token 0000000000000000 
 | 2026-09-17 | v1 首版。契约文本从 `stub/auth_stub.py` 的实际行为反推得出 |
 | 2026-09-23 | 站点前缀（`contracts/gateway.v1` 第七节）：cookie `Path` 从固定 `/` 改为站点前缀（缺省仍是 `/`，未挂子路径的部署零变化）；占位实现加 `AUTH_BASE_PATH`；自带登录页从自己的地址推前缀，`next` 只接受前缀内地址 |
 | 2026-09-23 | **v1.1（纯追加）**：verify 的 `204` 可带 `X-Nexus-Tenant`，可回 `403`（登录了但没有可用租户）；新增 `GET /api/auth/me`，冻结最小形状 `{ok, user:{id, name}}`，`user.id` 等于 verify 的租户；login 请求体可带 `username`；login 可回 `429`；health 可带 `accounts` / `sharedPassword`；换实现清单加多用户与限次两条；安全约定加「只存哈希」「限次按网关看到的对端算」。占位实现加账号+密码（scrypt、账号文件、命令行管理、改密码/删账号作废会话），共享口令模式行为不变。引用改为按函数名，不再按行号 |
+| 2026-12-22 | **v1.7（纯追加，契约先行）**：管理员改成员的设置（仓主 2026-12-22）。带着有效的看成员 cookie 时，verify 多放行三处写入——`PUT activity/settings`、`PUT` / `DELETE detector/settings`、`PUT detector/rules/ai-direct`——回成员的租户、不带范围头；路径原样字节全匹配，表外的写入照旧 `403`。令牌接口不在内。v1.6 的实现不认它只是少一个能力，失败方向是拒绝。三条不变量不变。见「团队：管理员改成员的设置」节 |
 | 2026-12-22 | **v1.6（纯追加，契约先行）**：团队。新增 `GET /api/auth/team`、`POST /api/auth/team/view`（只认会话 cookie）、看成员 cookie；`AUTH_TEAM_ADMINS` 里的账号带着有效的看成员 cookie 时，verify 回成员的租户与 `X-Nexus-Scope: read`，接口只放 `read` 范围放行表允许的，页面照常；`me` 在看着成员时多回 `viewing`。没设变量 = 与 v1.5 完全一样；任何存疑当没有这个 cookie。占位实现：`viewed_member`、`_team_view` |
 | 2026-12-22 | **v1.5（纯追加，契约先行）**：上报面加 `POST <前缀>api/core/agents/{runId}/usage`（代理运行的 token 用量，`contracts/agent.lane.v1`「用量」），`report` 范围与匿名上报可调。只多放行一个「方法 + 路径」，缺省拒绝、原样字节全匹配的规则不变；v1.4 的实现不认它只是少一个能力，失败方向是拒绝（`403`）。占位实现：`REPORT_RE` |
 | 2026-10-09 | **v1.4（纯追加，契约先行）**：权限范围与匿名上报（仓主 2026-10-09）。① 新令牌格式 `hct2`，签名覆盖身份 + 范围 + 令牌 id + 到期；范围 `report` ⊂ `read` ⊂ `write`，`hct1` 照常可用 = `write`；② verify 读网关转来的 `X-Original-Method`，对 `report` / `read` / 匿名按放行表缺省拒绝，范围不够回 `403`，`204` 多回 `X-Nexus-Scope` / `X-Nexus-Anonymous`；③ 什么凭据都不带的请求在单人模式下只放行上报面（`AUTH_ANONYMOUS_REPORT`，缺省开），出示了坏凭据仍是 `401`；④ `POST /api/auth/tokens` 收 `name` / `scope`、多回 `id` 等字段、可回 `409`；`POST /api/auth/tokens/revoke` 收 `tokenId`（单个吊销，可回 `404`）；新增 `GET /api/auth/tokens`；命令行 `token --scope --name`、`tokens`、`revoke-token`；⑤ health 可带 `anonymousReport`；⑥ 令牌文件多一个键 `tokens`（令牌记录 = 白名单，有界）。**2026-10-09 评审修订（仍是 v1.4）**：单个吊销 = 删记录、不留墓碑（吊销腾出名额，列表与 `201` 不再有 `revoked`，重复吊销回 `404`）；全部身份合计 1000 条的总上限；出示了空的会话 cookie / 空的 `Authorization` = `401`，不再当匿名；verify 路径不记请求日志；网关不设门的 location 也要置空三个 `X-Nexus-*` 头；补「部署要求」一节。三条不变量不变（不变量 1 的措辞补上新的两个头）。消费方（网关）须转 `X-Original-Method` 并覆盖转发两个新头——`gateway.v1` 第九节 |

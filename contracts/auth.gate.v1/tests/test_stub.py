@@ -1701,6 +1701,74 @@ def test_viewing_verify_is_member_tenant_read_only(team, users):
     assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["alice"], False)
 
 
+MEMBER_SETTINGS_WRITES = [("PUT", "/api/core/activity/settings"), ("PUT", "/api/core/detector/settings?deviceId=d1"),
+                          ("DELETE", "/api/core/detector/settings?deviceId=d1"), ("PUT", "/api/core/detector/rules/ai-direct")]
+
+
+def test_viewing_admin_writes_only_the_three_member_settings(team, users):  # v1.7
+    session, both, ids = _start_viewing(team, users)
+    for method, uri in MEMBER_SETTINGS_WRITES:  # 以成员的身份、人的会话：成员的租户，不带范围头
+        status, h = _verify(team, both, method, uri)
+        assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["bob"], False), (method, uri)
+    denied = [
+        # 表外的方法
+        ("POST", "/api/core/activity/settings"), ("PATCH", "/api/core/activity/settings"), ("DELETE", "/api/core/activity/settings"),
+        ("DELETE", "/api/core/detector/rules/ai-direct"), ("POST", "/api/core/detector/settings?deviceId=d1"), ("put", "/api/core/activity/settings"),
+        # 表外的路径：少一段、多一段、结尾斜杠、大小写
+        ("PUT", "/api/core/detector/rules"), ("PUT", "/api/core/activity/settings/"), ("PUT", "/api/core/activity/settings/x"),
+        ("PUT", "/api/core/detector/settings/x?deviceId=d1"), ("PUT", "/api/core/activity/Settings"), ("PUT", "/api/core/lanes/prefs"),
+        # 原样字节全匹配：编码过的、网关会改写的写法都不算
+        ("PUT", "/api/core/activity/%73ettings"), ("PUT", "//api/core/activity/settings"), ("PUT", "/api/core/./activity/settings"),
+        ("PUT", "/api/core/x/../activity/settings"), ("PUT", "/api/core/activity/settings#x"), ("PUT", "/api/core//activity/settings"),
+        ("PUT", "api/core/activity/settings"), ("PUT", "/hive/../api/core/activity/settings"),
+        # 别的接口区、令牌接口
+        ("PUT", "/api/mcp/activity/settings"), ("PUT", "/api/agent/activity/settings"), ("POST", "/api/auth/tokens"),
+    ]
+    for method, uri in denied:
+        assert _verify(team, both, method, uri)[0] == 403, (method, uri)
+    # 网关没转方法：不算
+    assert team.req("GET", "/api/auth/verify", cookie=both, headers={"X-Original-URI": "/api/core/activity/settings"})[0] == 403
+    # 绝对地址形式的请求行：对不上前缀，不放
+    assert _verify(team, both, "PUT", "http://127.0.0.1/api/core/activity/settings")[0] == 403
+    # 同时带了 Bearer：只看令牌那一支（坏令牌 401），到不了看成员这一支
+    assert team.req("GET", "/api/auth/verify", cookie=both, headers={
+        "Authorization": "Bearer hct2.bad", "X-Original-Method": "PUT", "X-Original-URI": "/api/core/activity/settings"})[0] == 401
+    # 读照旧是只读范围
+    status, h = _verify(team, both, "GET", "/api/core/activity/settings")
+    assert (status, h.get("X-Nexus-Tenant"), h.get("X-Nexus-Scope")) == (204, ids["bob"], "read")
+
+
+def test_member_settings_writes_need_a_valid_view_by_an_admin(team, users):  # v1.7：放行只跟着有效的看成员 cookie
+    session, both, ids = _start_viewing(team, users)
+    view = both.split("; ", 1)[1]
+    _, bob = team.login(username="bob", password=PW)
+    tampered = view.rpartition("~")[0] + "~" + "0" * 64
+    for method, uri in MEMBER_SETTINGS_WRITES:
+        # 非管理员出示管理员的看成员 cookie、签名不对的、没有的：都是自己的租户
+        for cookie, own in ((f"{bob}; {view}", "bob"), (f"{session}; {tampered}", "alice"), (session, "alice")):
+            status, h = _verify(team, cookie, method, uri)
+            assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids[own], False), (method, uri, own)
+    status, h, _ = team.req("POST", "/api/auth/team/view", {}, cookie=both)  # 不看了：写回到自己的租户
+    cleared = f"{session}; {h['Set-Cookie'].split(';')[0]}"
+    assert _verify(team, cleared, "PUT", "/api/core/activity/settings")[1].get("X-Nexus-Tenant") == ids["alice"]
+
+
+def test_member_settings_writes_follow_base_path(users):  # v1.7
+    s = Stub({**users, "AUTH_TEAM_ADMINS": "alice", "AUTH_BASE_PATH": "/Cockpit/"})
+    try:
+        ids = _ids(users)
+        _, session = s.login(username="alice", password=PW)
+        status, h, _ = s.req("POST", "/api/auth/team/view", {"user": ids["bob"]}, cookie=session)
+        assert status == 204
+        both = f"{session}; {h['Set-Cookie'].split(';')[0]}"
+        status, h = _verify(s, both, "PUT", "/Cockpit/api/core/activity/settings")
+        assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["bob"], False)
+        for uri in ("/api/core/activity/settings", "/cockpit/api/core/activity/settings", "/Cockpit/Cockpit/api/core/activity/settings"):
+            assert _verify(s, both, "PUT", uri)[0] == 403, uri
+    finally:
+        s.stop()
+
+
 def test_stop_viewing_restores_normal_verify(team, users):
     session, _, ids = _start_viewing(team, users)
     _, h, _ = team.req("POST", "/api/auth/team/view", {"user": None}, cookie=session)

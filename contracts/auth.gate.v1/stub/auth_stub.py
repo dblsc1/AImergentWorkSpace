@@ -59,7 +59,8 @@
     AUTH_TOKEN_DAYS      设备令牌有效期天数，默认 365
     AUTH_ANONYMOUS_REPORT  默认 true：单人模式下不带凭据的请求可以上报代理运行（只写泳道，读不到任何东西）。
                          **能连到端口的人都能写**——端口对外开放时请设 false
-    AUTH_TEAM_ADMINS     （v1.6）逗号分隔的账号名；这些账号能在「团队」页只读地看别的账号的数据。空 = 关
+    AUTH_TEAM_ADMINS     （v1.6）逗号分隔的账号名；这些账号能在「团队」页只读地看别的账号的数据，
+                         （v1.7）并能替成员改三处设置（MEMBER_SETTINGS_WRITES）。空 = 关
 
 为什么不给默认口令
   给了就一定会有人原样部署上公网。关键配置不许弱默认值 ——
@@ -680,6 +681,24 @@ def _report_uri(method: str | None, uri: str | None) -> bool:
     return method == "POST" and bool(uri) and REPORT_RE.fullmatch(uri.split("?", 1)[0]) is not None
 
 
+#: v1.7：管理员看着成员时能改的三处设置（仓主 2026-12-22）。方法 × 路径，路径不带站点前缀。
+MEMBER_SETTINGS_WRITES = frozenset({
+    ("PUT", "api/core/activity/settings"),
+    ("PUT", "api/core/detector/settings"),
+    ("DELETE", "api/core/detector/settings"),
+    ("PUT", "api/core/detector/rules/ai-direct"),
+})
+
+
+def _member_settings_write(method: str | None, uri: str | None) -> bool:
+    """是不是 MEMBER_SETTINGS_WRITES 里的一处。路径按原样字节全匹配、不解 %XX：编码过的、
+    多一个斜杠或一段的都对不上，所以网关改写之后也只会是这同一个路径。方法缺了不算。"""
+    if not method or not uri:
+        return False
+    path = uri.split("?", 1)[0]
+    return path.startswith(BASE_PATH) and (method, path[len(BASE_PATH):]) in MEMBER_SETTINGS_WRITES
+
+
 def scope_allows(scope: str, method: str | None, uri: str | None, area: str) -> bool:
     """「范围 × 方法 × 路径」的放行表（契约「权限范围」的矩阵）。write = 设备令牌原来的全部，不看方法
     （老网关不转 X-Original-Method 时照常）；其余**缺省拒绝**：
@@ -775,6 +794,8 @@ def _verify(headers) -> tuple[int, dict]:
             return 401, {}
         member = viewed_member(_cookie_value(headers.get("Cookie"), VIEW_COOKIE_NAME), tenant, by_id)
         if member is not None:  # v1.6：管理员在只读地看这个成员——只放 GET / HEAD，接口只放 read 能读的那两处
+            if _member_settings_write(method, uri):  # v1.7：替成员改设置的三处，按人的会话放行（不带范围头）
+                return 204, {"X-Nexus-Tenant": member[0]}
             area = _api_area(uri)
             readable = scope_allows("read", method, uri, area) if area is not None else _page_path(uri)
             if method not in ("GET", "HEAD") or not readable:
