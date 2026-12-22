@@ -32,7 +32,9 @@ jobs:
       matrix:
         include:
           - { name: win-x64,   runner: windows-latest,  platform: win32,  arch: x64 }
-          - { name: mac-arm64, runner: macos-15,        platform: darwin, arch: arm64 }
+          # arm64 的包也在 Intel 机器上打：打包只是下载目标架构的 Electron 再 ditto，不依赖本机架构；
+          # macos-15（arm64）的托管机经常排不上（rc2–rc4 三次都是 15 分钟没人接单，整个 Release 因此没建出来）。
+          - { name: mac-arm64, runner: macos-15-intel,  platform: darwin, arch: arm64 }
           - { name: mac-x64,   runner: macos-15-intel,  platform: darwin, arch: x64 }
           - { name: linux-x64, runner: ubuntu-latest,   platform: linux,  arch: x64 }
     steps:
