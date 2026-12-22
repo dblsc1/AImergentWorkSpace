@@ -26,8 +26,8 @@ docker compose down -v    # 停 + 删数据（mongo 与账号文件的 named vol
 - `nexus-core`、`auth`（auth.gate.v1 占位实现：共享口令 / 账号+密码，账号文件在
   named volume `honeycomb_auth_data`）、`mongo`、`web`（nginx）四个服务。
   `web` 另外只读挂载两个前端目录：`/hive/`（任务蜂巢，`/` 跳这里）与 `/ring/`（计时台）；`/assistant/`（待批准）与 `/auto/`（自动记录）已退役，两个前缀下的任何路径都 302 到 `/hive/`。
-- v0.3 起另有 `mcp`（只读 MCP 工具，`contracts/mcp.tools.v1`）与 `agent`（聊天后端，`contracts/agent.chat.v1`，
-  （原「待批准」页的「AI 对话」已随该页退役，后端仍可用）；聊天记录在 named volume `honeycomb_agent_data`）。
+- v0.3 起另有 `mcp`（只读 MCP 工具，`contracts/mcp.tools.v1`）与 `agent`（聊天后端，`contracts/agent.chat.v1`；
+  原「待批准」页的「AI 对话」已随该页退役，后端仍可用；聊天记录在 named volume `honeycomb_agent_data`）。
   **v0.4 起 `agent` 是可选服务，缺省不起**（compose profile `agent`；主路径是用户自己的 AI CLI 接 MCP）：
   `.env` 设两行 `COMPOSE_PROFILES=agent` 和 `AGENT_UPSTREAM=agent:8030`（再填 `AGENT_API_KEY`）才构建、启动它并让网关转发。
   `AGENT_UPSTREAM` 缺省为空：网关不转发、不查 DNS（免得内网 DNS 恰好有个叫 `agent` 的主机收到请求），`/api/agent/*` 过门后回 502、页面不显示聊天入口，不要模型密钥。
