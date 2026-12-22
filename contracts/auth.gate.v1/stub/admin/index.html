@@ -3,58 +3,147 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>团队</title>
+<title>管理面板</title>
 <style>
-  :root { color-scheme: light dark; --bar: #f4f5f7; --text: #1a1d23; --border: #d7dbe0; --accent: #2f6feb; }
-  @media (prefers-color-scheme: dark) { :root { --bar: #1e2126; --text: #e8eaed; --border: #33373e; --accent: #5b8dfb; } }
+  :root {
+    color-scheme: light;
+    --rail: #141935; --rail-ink: #b9c0dd; --rail-line: #262d52; --rail-hover: #1d2347;
+    --page: #eef1f8; --card: #fff; --ink: #161c34; --muted: #5a6484; --line: #e0e6f2; --fill: #f4f6fb;
+    --accent: #4b3ff0; --accent-soft: #e9e7fe;
+    --green: #17794a; --green-soft: #dcf6e8; --amber: #8a5a00; --amber-soft: #fdf0d0; --red: #b4232c; --red-soft: #fde3e4;
+  }
+  * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
-  body { display: flex; flex-direction: column; font: 14px system-ui, sans-serif; color: var(--text); }
-  #bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--bar); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-  #bar b { margin-right: 8px; }
-  button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 6px; padding: 3px 12px; cursor: pointer; }
-  button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-  #accounts { padding: 6px 12px; border-bottom: 1px solid var(--border); }
-  #accounts summary { cursor: pointer; }
-  #accounts form, .row, .reset { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
-  #accounts input { font: inherit; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; }
-  .off { opacity: .7; }
-  #problem { color: #c0392b; margin: 4px 0; min-height: 1em; }
-  #frame { flex: 1; border: 0; width: 100%; }
-  #denied { padding: 24px; }
-  [hidden] { display: none; }
+  body { display: flex; font: 14px/1.5 "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; color: var(--ink); background: var(--page); }
+  [hidden] { display: none !important; }
+  svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  button, input { font: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  #rail { width: 244px; flex: none; height: 100%; background: var(--rail); color: var(--rail-ink); display: flex; flex-direction: column; padding: 18px 10px 8px; }
+  #brand { display: flex; align-items: center; gap: 12px; padding: 0 6px 22px; }
+  #mark { width: 38px; height: 38px; border-radius: 11px; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 18px; font-weight: 700; flex: none; }
+  #brand b { display: block; color: #fff; font-size: 15px; line-height: 1.3; }
+  #brand small { display: block; font-size: 11px; letter-spacing: .14em; color: #7e87ad; }
+  #rail nav { flex: 1; }
+  .group { margin: 14px 8px 6px; font-size: 12px; color: #7e87ad; }
+  #rail nav a, #logout { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; margin: 2px 0; border: 0; border-radius: 10px; color: var(--rail-ink); background: transparent; text-decoration: none; cursor: pointer; text-align: left; }
+  #rail nav a:hover, #logout:hover { background: var(--rail-hover); }
+  #rail nav a[aria-current="page"] { background: var(--accent); color: #fff; }
+  #rail :focus-visible { outline-color: #fff; }
+  #exit { border-top: 1px solid var(--rail-line); padding-top: 8px; }
+
+  #main { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; }
+  #top { height: 72px; flex: none; background: var(--card); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 24px; }
+  #title { margin: 0; font-size: 20px; line-height: 1.2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #pills { display: flex; align-items: center; gap: 10px; flex: none; min-width: 0; }
+  .pill { padding: 5px 14px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 13px; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+  .pill.plain { background: var(--fill); color: var(--muted); border: 1px solid var(--line); }
+
+  #body { flex: 1; min-height: 0; overflow: auto; padding: 22px; }
+  .card { background: var(--card); border-radius: 14px; padding: 22px; box-shadow: 0 2px 10px rgba(30, 40, 90, .07); }
+  .card h2 { margin: 0 0 16px; font-size: 15px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+  .stats .card b { display: block; font-size: 30px; line-height: 1.2; }
+  .stats .card span { color: var(--muted); font-size: 13px; }
+
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  input { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--fill); color: var(--ink); }
+  .form-row { display: flex; align-items: flex-end; gap: 10px; }
+  .form-row > div { flex: 1; min-width: 0; }
+  .go { padding: 10px 20px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; cursor: pointer; white-space: nowrap; }
+  .go:hover { filter: brightness(1.1); }
+  .quiet { padding: 6px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); color: var(--ink); cursor: pointer; white-space: nowrap; }
+  .quiet:hover { background: var(--fill); }
+  .quiet.danger { color: var(--red); }
+  button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
+  #problem { min-height: 1.5em; margin-top: 10px; color: var(--red); }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-weight: 400; font-size: 12px; color: var(--muted); background: var(--fill); padding: 9px 14px; }
+  th:first-child { border-radius: 9px 0 0 9px; } th:last-child { border-radius: 0 9px 9px 0; }
+  td { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: 0; }
+  td.name { max-width: 0; width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .tag { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; background: var(--green-soft); color: var(--green); }
+  .tag.off { background: var(--red-soft); color: var(--red); }
+
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+  .grid > * { margin: 0; }
+  .person h3 { margin: 0 0 8px; font-size: 15px; overflow-wrap: anywhere; }
+  .person .actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 14px; }
+  .person .actions > div { flex: 1; min-width: 140px; }
+
+  #hive-view { flex: 1; min-height: 0; }
+  #frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+  #denied { margin: auto; text-align: center; }
+  #denied .card { padding: 34px 44px; }
+  #denied p { margin: 0 0 18px; font-size: 16px; font-weight: 600; }
+
+  @media (max-width: 899px) {
+    body { flex-direction: column; }
+    #rail { width: 100%; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 8px 10px; gap: 4px; }
+    #brand { padding: 0 8px 0 0; } #brand small, .group { display: none; }
+    #rail nav { flex: none; display: flex; gap: 2px; }
+    #rail nav a, #logout { width: auto; margin: 0; padding: 8px 10px; }
+    #exit { border: 0; padding: 0; margin-left: auto; }
+    #main { flex: 1; min-height: 0; height: auto; }
+    #top { padding: 0 14px; } #body { padding: 14px; }
+    .stats, .grid { grid-template-columns: 1fr; gap: 14px; }
+    .form-row { flex-direction: column; align-items: stretch; }
+    .pill { max-width: 140px; }
+  }
+  @media (max-width: 520px) { #brand div:last-child { display: none; } }
 </style>
 </head>
 <body>
-<div id="bar"><b>团队</b><span id="buttons"></span></div>
-<details id="accounts" hidden>
-  <summary>账号</summary>
-  <form id="create">
-    <input id="new-name" type="text" autocomplete="off" placeholder="账号" aria-label="账号" required>
-    <input id="new-password" type="password" autocomplete="new-password" placeholder="密码" aria-label="密码" required>
-    <button type="submit">新建账号</button>
-  </form>
-  <div id="problem" role="status"></div>
-  <div id="rows"></div>
-</details>
-<iframe id="frame" src="about:blank" hidden></iframe>
-<div id="denied" hidden>这个账号不是团队管理员</div>
+<aside id="rail" hidden>
+  <div id="brand"><div id="mark">蜂</div><div><b>HoneyComb</b><small>管理面板</small></div></div>
+  <nav aria-label="导航">
+    <div class="group">团队</div>
+    <a href="#overview" id="go-overview"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>概览</a>
+    <a href="#staff" id="go-staff"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16 4.8a3.5 3.5 0 010 6.4M18.5 14.4c1.8.7 3 2.5 3 5.6"/></svg>员工</a>
+  </nav>
+  <div id="exit"><button type="button" id="logout"><svg viewBox="0 0 24 24"><path d="M9 4H5v16h4M16 8l4 4-4 4M20 12H9"/></svg>退出登录</button></div>
+</aside>
+<div id="main" hidden>
+  <header id="top">
+    <h1 id="title"></h1>
+    <div id="pills"><span class="pill plain" id="count-pill"></span><span class="pill" id="viewing-pill" hidden></span><button type="button" class="quiet" id="stop-view" hidden>不看了</button></div>
+  </header>
+  <div id="body">
+    <section id="overview" hidden>
+      <div class="stats">
+        <div class="card"><b id="n-all">0</b><span>员工</span></div>
+        <div class="card"><b id="n-on">0</b><span>在用</span></div>
+        <div class="card"><b id="n-off">0</b><span>已停用</span></div>
+      </div>
+      <div class="card" style="margin-top:22px"><h2>员工</h2>
+        <table><thead><tr><th>账号</th><th>状态</th><th>操作</th></tr></thead><tbody id="table-rows"></tbody></table>
+      </div>
+    </section>
+    <section id="staff" hidden>
+      <form class="card" id="create">
+        <h2>新建员工</h2>
+        <div class="form-row">
+          <div><label for="new-name">账号</label><input id="new-name" type="text" autocomplete="off" required></div>
+          <div><label for="new-password">初始密码</label><input id="new-password" type="password" autocomplete="new-password" required></div>
+          <button type="submit" class="go" id="create-go">新建员工</button>
+        </div>
+        <div id="problem" role="status"></div>
+      </form>
+      <div class="grid" id="people" style="margin-top:22px"></div>
+    </section>
+  </div>
+  <div id="hive-view" hidden><iframe id="frame" title="蜂巢" src="about:blank"></iframe></div>
+</div>
+<div id="denied" hidden><div class="card"><p>这个账号不是团队管理员</p><button type="button" class="go" id="denied-logout">退出登录</button></div></div>
 <script>
 (function () {
-  var buttons = document.getElementById("buttons"), frame = document.getElementById("frame");
+  var $ = function (id) { return document.getElementById(id); };
+  var team = null, resetId = null, framedId = null;
 
-  function load() {
-    return fetch("../api/auth/team", { credentials: "same-origin" }).then(function (r) {
-      if (r.status === 401) { location.href = "../login/"; return null; }
-      if (r.status === 403) {
-        document.getElementById("bar").hidden = true;
-        document.getElementById("denied").hidden = false;
-        return null;
-      }
-      return r.json();
-    });
-  }
-
-  var accounts = document.getElementById("accounts"), rows = document.getElementById("rows"), problem = document.getElementById("problem");
   var ERRORS = {
     name_taken: "这个账号已经有了",
     weak_password: "密码至少 8 位",
@@ -75,6 +164,27 @@
   }
   window.TeamPage = { errorLine: errorLine, rowOf: rowOf };
 
+  function toLogin() { location.href = "../login/"; }
+
+  // 一个动作的请求在路上时，它的按钮不可点；结束后（成功时列表会重画）再放开。
+  function guarded(buttons, run) {
+    if (buttons.some(function (b) { return b.disabled; })) return Promise.resolve();
+    buttons.forEach(function (b) { b.disabled = true; });
+    return run().then(function (v) { buttons.forEach(function (b) { b.disabled = false; }); return v; },
+      function (e) { buttons.forEach(function (b) { b.disabled = false; }); throw e; });
+  }
+
+  function load() {
+    return fetch("../api/auth/team", { credentials: "same-origin" }).then(function (r) {
+      if (r.status === 401) { toLogin(); return null; }
+      if (r.status === 403) { showDenied(); return null; }
+      return r.json();
+    });
+  }
+  function showDenied() {
+    $("rail").hidden = true; $("main").hidden = true; $("denied").hidden = false;
+  }
+
   // 改账号的请求：成功回 null，失败回一行字。密码只在这一次请求里存在，不放进任何别处。
   function post(path, body) {
     return fetch("../api/auth/team/accounts" + path, {
@@ -82,98 +192,181 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body)
     }).then(function (r) {
-      if (r.status === 401) { location.href = "../login/"; return "登录已过期，重新登录后再来"; }
+      if (r.status === 401) { toLogin(); return "登录已过期，重新登录后再来"; }
       if (r.ok) return null;
       return r.json().catch(function () { return {}; }).then(function (j) { return errorLine(r.status, j && j.error); });
     }, function () { return errorLine(0); });
   }
-
-  function change(path, body) {
-    return post(path, body).then(function (line) {
-      problem.textContent = line || "";
-      if (line) return false;
-      return load().then(function (team) { if (team) { draw(team); } return true; });
-    });
-  }
-
-  function drawRows(team) {
-    rows.textContent = "";
-    team.members.map(rowOf).forEach(function (m) {
-      var row = document.createElement("div"); row.className = "row";
-      var name = document.createElement("span"); name.textContent = m.name; row.appendChild(name);
-      if (m.statusText) { var off = document.createElement("span"); off.className = "off"; off.textContent = m.statusText; row.appendChild(off); }
-      var toggle = document.createElement("button"); toggle.textContent = m.toggle;
-      toggle.onclick = function () {
-        if (m.toggle === "停用") {
-          if (!window.confirm("停用 " + m.name + "？")) return;
-          change("/disable", { user: m.id });
-        } else {
-          change("/enable", { user: m.id });
-        }
-      };
-      row.appendChild(toggle);
-      var reset = document.createElement("button"); reset.textContent = "重设密码"; row.appendChild(reset);
-      var box = document.createElement("span"); box.className = "reset"; box.hidden = true;
-      var pw = document.createElement("input"); pw.type = "password"; pw.autocomplete = "new-password"; pw.setAttribute("aria-label", "新密码"); pw.placeholder = "新密码";
-      var ok = document.createElement("button"); ok.textContent = "确定";
-      reset.onclick = function () { box.hidden = !box.hidden; if (!box.hidden) pw.focus(); };
-      ok.onclick = function () {
-        var value = pw.value; pw.value = "";
-        change("/password", { user: m.id, password: value });
-      };
-      box.appendChild(pw); box.appendChild(ok); row.appendChild(box);
-      rows.appendChild(row);
-    });
-  }
-
-  document.getElementById("create").onsubmit = function (ev) {
-    ev.preventDefault();
-    var name = document.getElementById("new-name"), pw = document.getElementById("new-password");
-    var body = { name: name.value.trim(), password: pw.value };
-    pw.value = "";
-    post("", body).then(function (line) {
-      problem.textContent = line || "";
-      if (line) return;
-      name.value = "";
-      load().then(function (team) { if (team) draw(team); });
-    });
-  };
-
-  function draw(team) {
-    accounts.hidden = false;
-    drawRows(team);
-    buttons.textContent = "";
-    team.members.forEach(function (m) {
-      var b = document.createElement("button");
-      b.textContent = m.name;
-      b.className = team.viewing && team.viewing.id === m.id ? "on" : "";
-      b.onclick = function () { switchTo(m.id); };
-      buttons.appendChild(b);
-    });
-    var stop = document.createElement("button");
-    stop.textContent = "不看了";
-    stop.onclick = function () { switchTo(null); };
-    buttons.appendChild(stop);
-  }
-
-  // 没在看谁时不显示 iframe（管理端口上管理员自己没有蜂巢）。
-  function showFrame(team) {
-    frame.hidden = !team.viewing;
-    frame.src = team.viewing ? "../hive/?_=" + Date.now() : "about:blank";
-  }
-
-  function switchTo(id) {
-    fetch("../api/auth/team/view", {
+  function postView(id) {
+    return fetch("../api/auth/team/view", {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(id === null ? {} : { user: id })
-    }).then(function () { return load(); }).then(function (team) {
-      if (team) { draw(team); showFrame(team); }
+    }).catch(function () {});
+  }
+
+  function refresh() {
+    return load().then(function (t) { if (t) { team = t; draw(); } return t; });
+  }
+
+  function change(buttons, path, body) {
+    return guarded(buttons, function () {
+      return post(path, body).then(function (line) {
+        $("problem").textContent = line || "";
+        if (line) return false;
+        resetId = null;
+        return refresh().then(function () { return true; });
+      });
     });
   }
 
-  load().then(function (team) {
-    if (team) { draw(team); showFrame(team); }
+  function button(text, cls, onclick) {
+    var b = document.createElement("button");
+    b.type = "button"; b.className = cls; b.textContent = text; b.onclick = onclick;
+    return b;
+  }
+  function tag(m) {
+    var t = document.createElement("span");
+    t.className = m.disabled ? "tag off" : "tag";
+    t.textContent = m.disabled ? "已停用" : "在用";
+    return t;
+  }
+
+  function watch(m, b) {
+    guarded([b], function () {
+      return postView(m.id).then(refresh).then(function (t) { if (t && t.viewing) location.hash = "#hive"; });
+    });
+  }
+  function stopWatching(b) {
+    guarded([b], function () {
+      return postView(null).then(refresh).then(function () { location.hash = "#staff"; });
+    });
+  }
+
+  function disable(m, b) {
+    if (!window.confirm("停用 " + m.name + "？")) return;
+    var wasViewed = team.viewing && team.viewing.id === m.id;
+    change([b], "/disable", { user: m.id }).then(function (ok) {
+      if (ok && wasViewed) {
+        postView(null).then(refresh).then(function () { location.hash = "#staff"; route(); });
+      }
+    });
+  }
+
+  function drawTable() {
+    var body = $("table-rows"); body.textContent = "";
+    team.members.forEach(function (m) {
+      var tr = document.createElement("tr");
+      var name = document.createElement("td"); name.className = "name"; name.textContent = m.name; name.title = m.name;
+      var st = document.createElement("td"); st.appendChild(tag(m));
+      var op = document.createElement("td");
+      var look = button("看蜂巢", "quiet", function () { watch(m, look); });
+      look.disabled = !!m.disabled; op.appendChild(look);
+      tr.appendChild(name); tr.appendChild(st); tr.appendChild(op);
+      body.appendChild(tr);
+    });
+  }
+
+  function drawPeople() {
+    var grid = $("people"); grid.textContent = "";
+    team.members.forEach(function (m) {
+      var card = document.createElement("div"); card.className = "card person";
+      var h = document.createElement("h3"); h.textContent = m.name; card.appendChild(h);
+      card.appendChild(tag(m));
+      var acts = document.createElement("div"); acts.className = "actions";
+      if (resetId === m.id) {
+        var cell = document.createElement("div");
+        var lab = document.createElement("label"); lab.textContent = "新密码"; lab.htmlFor = "pw-" + m.id;
+        var pw = document.createElement("input"); pw.type = "password"; pw.autocomplete = "new-password"; pw.id = "pw-" + m.id;
+        cell.appendChild(lab); cell.appendChild(pw); acts.appendChild(cell);
+        var ok = button("确定", "go", function () {
+          var value = pw.value; pw.value = "";
+          change([ok, cancel], "/password", { user: m.id, password: value });
+        });
+        var cancel = button("取消", "quiet", function () { resetId = null; drawPeople(); });
+        acts.appendChild(ok); acts.appendChild(cancel);
+        setTimeout(function () { pw.focus(); }, 0);
+      } else {
+        var look = button("看蜂巢", "quiet", function () { watch(m, look); });
+        look.disabled = !!m.disabled; acts.appendChild(look);
+        var toggle = button(m.disabled ? "启用" : "停用", m.disabled ? "quiet" : "quiet danger", function () {
+          if (m.disabled) change([toggle], "/enable", { user: m.id }); else disable(m, toggle);
+        });
+        acts.appendChild(toggle);
+        acts.appendChild(button("重设密码", "quiet", function () { resetId = m.id; drawPeople(); }));
+      }
+      card.appendChild(acts);
+      grid.appendChild(card);
+    });
+  }
+
+  function draw() {
+    var off = team.members.filter(function (m) { return m.disabled; }).length;
+    $("n-all").textContent = team.members.length;
+    $("n-on").textContent = team.members.length - off;
+    $("n-off").textContent = off;
+    $("count-pill").textContent = "员工 " + team.members.length;
+    var v = team.viewing;
+    $("viewing-pill").hidden = !v; $("viewing-pill").textContent = v ? "正在看 " + v.name : "";
+    drawTable(); drawPeople();
+    route();
+  }
+
+  var TITLES = { overview: "概览", staff: "员工" };
+  function route() {
+    if (!team) return;
+    var name = location.hash.slice(1);
+    if (name === "hive" && !team.viewing) { location.hash = "#staff"; return; }
+    if (name !== "hive" && !TITLES[name]) name = "overview";
+    var hive = name === "hive";
+    $("overview").hidden = name !== "overview";
+    $("staff").hidden = name !== "staff";
+    $("body").hidden = hive;
+    $("hive-view").hidden = !hive;
+    $("stop-view").hidden = !hive;
+    $("title").textContent = hive ? team.viewing.name : TITLES[name];
+    ["overview", "staff"].forEach(function (k) {
+      var a = $("go-" + k);
+      if (k === name) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+    // 没在看谁时不放蜂巢（管理端口上管理员自己没有蜂巢）。换了人才重新载入。
+    var want = team.viewing ? team.viewing.id : null;
+    if (want !== framedId) {
+      framedId = want;
+      $("frame").src = want ? "../hive/?_=" + Date.now() : "about:blank";
+    }
+  }
+  window.addEventListener("hashchange", route);
+
+  $("stop-view").onclick = function () { stopWatching($("stop-view")); };
+  function logout(b) {
+    guarded([b], function () {
+      return fetch("../api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(function () {}).then(toLogin);
+    });
+  }
+  $("logout").onclick = function () { logout($("logout")); };
+  $("denied-logout").onclick = function () { logout($("denied-logout")); };
+
+  $("create").onsubmit = function (ev) {
+    ev.preventDefault();
+    var name = $("new-name"), pw = $("new-password");
+    var body = { name: name.value.trim(), password: pw.value };
+    pw.value = "";
+    guarded([$("create-go")], function () {
+      return post("", body).then(function (line) {
+        $("problem").textContent = line || "";
+        if (line) return;
+        name.value = "";
+        return refresh();
+      });
+    });
+  };
+
+  load().then(function (t) {
+    if (!t) return;
+    team = t;
+    $("rail").hidden = false; $("main").hidden = false;
+    draw();
   });
 })();
 </script>
