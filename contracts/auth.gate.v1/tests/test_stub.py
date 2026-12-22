@@ -2027,6 +2027,22 @@ def test_own_password_change(team, users):
     assert status == 401
 
 
+def test_passwords_with_a_lone_surrogate_do_not_crash(team, users):
+    """JSON 里能写出落单的代理项；建账号、重设、自己改、登录都不能因此断连接或回 5xx（审核查出）。"""
+    alice = _admin(team)
+    odd = "\ud800aaaaaaaa"
+    status, _, body = team.req("POST", "/api/auth/team/accounts", {"name": "carol", "password": odd}, cookie=alice)
+    assert status == 201
+    status, carol = team.login(username="carol", password=odd)
+    assert status == 204
+    assert team.login(username="carol", password="\ud801aaaaaaaa")[0] == 401
+    assert _err(team.req("POST", "/api/auth/password", {"old": "\ud801aaaaaaaa", "new": "brand-new-pass"}, cookie=carol)) == (403, "wrong_password")
+    assert team.req("POST", "/api/auth/password", {"old": odd, "new": "brand-new-pass"}, cookie=carol)[0] == 204
+    ids = _ids(users)
+    assert team.req("POST", "/api/auth/team/accounts/password", {"user": ids["bob"], "password": odd}, cookie=alice)[0] == 204
+    assert team.login(username="bob", password=odd)[0] == 204
+
+
 def test_own_password_wrong_old_counts_toward_throttle(team, users):
     _, bob = team.login(username="bob", password=PW)
     codes = [team.req("POST", "/api/auth/password", {"old": "nope-nope-1", "new": "brand-new-pass"}, cookie=bob)[0]

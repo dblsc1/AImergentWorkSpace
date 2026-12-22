@@ -160,7 +160,9 @@ REPORT_RE = re.compile(re.escape(BASE_PATH) + r"api/core/agents/(?:start|[A-Za-z
 # sess 是这个账号的会话盐：改密码、删账号都换掉它，旧 cookie 的签名随之作废。
 
 def _hash(password: str, salt: bytes) -> str:
-    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+    # surrogatepass：JSON 里能写出落单的代理项（"\ud800"），缺省的编码会抛异常——建账号、改密码、登录都走这里，
+    # 一处兜住，这种密码照常算哈希（普通字符串的结果与以前逐字节相同）。
+    return hashlib.scrypt(password.encode("utf-8", "surrogatepass"), salt=salt, n=2**14, r=8, p=1).hex()
 
 
 def load_users(path: str = "") -> dict:
