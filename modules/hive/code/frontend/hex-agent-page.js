@@ -166,7 +166,7 @@
     ticks: ticks, summary: summary, subtitle: subtitle, topTool: topTool, fmtHm: fmtHm, DEFAULT_HOURS: DEFAULT_HOURS, REFRESH_MS: REFRESH_MS };
 
   // ── 接线 ─────────────────────────────────────────────
-  // ctx: { getJson, cellColor(pid), projectName(pid), packOfTool(tool), figureOf(pack) → {key, html}, petEl(runId) → .st-pet | null, placeholder, getLanes()（混合页要正在跑的计时）,
+  // ctx: { getJson, cellColor(pid), projectName(pid), packOfTool(tool), figureOf(pack) → {key, html}, clipFallback(src) → 原版地址 | null（小版读不到时）, petEl(runId) → .st-pet | null, placeholder, getLanes()（混合页要正在跑的计时）,
   //        projectChoices() → [{id, name, unclassifiedTaskId, tasks:[{id, name, done}]}], place(runId, agent, projectId, taskId) → Promise<boolean>（失败页面自己提示）, fillFigure(slot, pack, phase, lost, runId, fresh)（大立绘；fresh = 刚点开，打一次招呼） }
   // opts.mixed：中心页（「十七」），页首多一条人的泳道；ids 前缀 cp，Agent 页前缀 ag
   function mount(ctx, opts) {
@@ -214,7 +214,12 @@
       if (fig.__key === f.key) return;
       fig.__key = f.key; release(fig); fig.innerHTML = f.html;
       var v = fig.querySelector("video");
-      if (v) v.addEventListener("error", function () { if (v.getAttribute("src")) { release(fig); fig.innerHTML = ctx.placeholder; } });
+      if (v) v.addEventListener("error", function () {
+        if (!v.getAttribute("src")) return;
+        var o = ctx.clipFallback && ctx.clipFallback(v.getAttribute("src"));   // 小版读不到：换回原版（「三十六」2）
+        if (o) { v.setAttribute("src", o); v.load(); return; }
+        release(fig); fig.innerHTML = ctx.placeholder;
+      });
     }
     function laneHtml(g, win, L) {
       var wide = win.hours > 24, tipDay = function (a) { return wide ? md(a) + " " : ""; }, html = "";

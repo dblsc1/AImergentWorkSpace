@@ -366,6 +366,23 @@ def test_a_small_copy_that_fails_to_load_falls_back_to_the_original_for_good(bro
         assert sum(u.endswith("/claude/360p/w.webm") for u in st.requests) == 1
 
 
+def test_the_agent_page_card_also_falls_back_to_the_original(browser, base) -> None:  # noqa: F811
+    def setup(st: Stage) -> None:
+        st.page.route("**/hive/pets/*/360p/**", lambda r: r.fulfill(status=404, body=""))
+        _detail_setup(st)
+        st.time_lanes["agents"][0]["retained"] = True      # 卡片直接列出来，不收进「其余 N 个」
+    card = "#agPage .ag-card video"
+    with open_stage(browser, base, setup=setup, pets=SMALL, hold_webm=True, height=620) as st:
+        _show(st)
+        st.page.click("#stFish")
+        st.page.wait_for_selector(card)
+        for _ in range(50):
+            if "/360p/" not in (st.page.locator(card).first.get_attribute("src") or "/360p/"):
+                break
+            st.page.wait_for_timeout(100)
+        assert _path(st, card).startswith("claude/") and "/360p/" not in _path(st, card)   # 换回了原版，不是占位形象
+
+
 def test_shots_of_states_in_the_cells(browser, base) -> None:  # noqa: F811  截图用
     if not SHOT:
         return

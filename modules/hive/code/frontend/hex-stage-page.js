@@ -472,8 +472,14 @@
   }
   var stillTall = {};
   // 动作文件的地址。蜂巢上的小人取包里的 360p 小版，大立绘（big）取原版（Pk.clipFile，desktop.pet.v1「三·6」）；
-  // 小版读不到时 showMedia 记进 badSmall 并换回原版，之后这一段一直用原版
+  // 小版读不到时 smallFallback 记进 badSmall 并给出原版地址，之后这一段一直用原版
   var badSmall = {}, smallOrig = {};
+  function smallFallback(src) {   // src 是小版 → 记下它读不到，回原版地址；不是小版 → null
+    var o = smallOrig[src];
+    if (!o) return null;
+    (badSmall[o.kind] = badSmall[o.kind] || {})[o.file] = true;
+    return o.url;
+  }
   function clipUrl(kind, file, big) {
     var dir = BASE + "hive/pets/" + encodeURIComponent(kind) + "/", enc = function (f) { return f.split("/").map(encodeURIComponent).join("/"); };
     var f = Pk.clipFile(packs[kind], file, big, badSmall[kind]), url = dir + enc(f);
@@ -508,8 +514,8 @@
     if (v) {
       v.addEventListener("error", function () {
         if (v.parentNode !== slot || !v.getAttribute("src")) return;
-        var o = smallOrig[v.getAttribute("src")];
-        if (o) { (badSmall[o.kind] = badSmall[o.kind] || {})[o.file] = true; v.setAttribute("src", o.url); v.load(); return; }   // 小版读不到：换回原版
+        var o = smallFallback(v.getAttribute("src"));
+        if (o) { v.setAttribute("src", o); v.load(); return; }   // 小版读不到：换回原版
         if (slot.__onError) slot.__onError();
       });
       v.addEventListener("ended", function () { if (v.parentNode === slot && slot.__onEnded) slot.__onEnded(); });
@@ -874,7 +880,7 @@
   function placeRun(runId, agent, projectId, taskId) {
     return stage.drop({ kind: "pet", runId: runId, agent: agent }, projectId, { remember: false, taskId: taskId }).then(function (r) { renderToast(); return !!(r && r.ok); });
   }
-  var centre = CS.mount({ packOfTool: function (tool) { return Pk.packOf({ tool: tool }, packsByTool()); }, figureOf: figureOf, petEl: function (id) { return petEls[id] || null; }, layer: layer, ring: $("stRing"), clock: $("stClock"), getJson: getJson, getLanes: function () { return data.lanes; }, snapshot: ringSnapshot, base: BASE, placeholder: PLACEHOLDER,
+  var centre = CS.mount({ packOfTool: function (tool) { return Pk.packOf({ tool: tool }, packsByTool()); }, figureOf: figureOf, clipFallback: smallFallback, petEl: function (id) { return petEls[id] || null; }, layer: layer, ring: $("stRing"), clock: $("stClock"), getJson: getJson, getLanes: function () { return data.lanes; }, snapshot: ringSnapshot, base: BASE, placeholder: PLACEHOLDER,
     fillFigure: fillPackFigure, place: placeRun,
     pickFigure: function (tool, near) { var key = tool || "*"; pickFigure({ title: (tool || "AI") + " 的形象", current: Pk.packOf({ tool: tool }, packsByTool()), near: near, set: function (pet, kind) { pet.packsByTool[key] = kind; } }); }, projectChoices: function () { return projects().map(function (p) { return { id: p.id, name: p.name, unclassifiedTaskId: p.unclassifiedTaskId || null, tasks: (p.tasks || []).map(function (t) { return { id: t.id, name: t.name, done: !!t.done }; }) }; }); },
     projectName: projectName, cellColor: function (pid) { var c = cellEl(pid); return c ? getComputedStyle(c).getPropertyValue("--zone-raw").trim() : ""; } });
