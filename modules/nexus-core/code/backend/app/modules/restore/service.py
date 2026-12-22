@@ -23,10 +23,13 @@ import json
 from datetime import datetime
 from typing import Any
 
+from ...scope import caller
 from ..activity import live_ask
 from ..events import service as events_service
 from ..planner import service as planner_service
 from ..planner.errors import InvalidInputError, StalePlanError
+from ..private_folders import snapshot as private_folders_snapshot
+from ..private_usage import snapshot as private_usage_snapshot
 from ..projector.rebuild import rebuild
 from ..timer import service as timer_service
 
@@ -162,6 +165,7 @@ def _ensure_empty() -> None:
         "tasks": len(planner_service.list_tasks()),
         "events": len(events_service.iter_all_events()),
     }
+    counts["private（开关 / 清单 / 用量）"] = int(private_folders_snapshot.has_any() or private_usage_snapshot.has_any())
     if any(counts.values()):
         raise NotEmptyError(
             f"目标实例不是空库（{', '.join(f'{k} {v}' for k, v in counts.items())}）——"
@@ -180,7 +184,12 @@ def restore(
     _check_unplaced(snapshot.get("timerUnplaced") or [])
     place_rules = _check_place_rules(snapshot.get("agentPlaceRules"))
     _check_asked(snapshot.get("activityAsked") or [])
+    private_switch, private_folders = private_folders_snapshot.check(snapshot.get("privateFolderSwitch"), snapshot.get("privateFolders") or [])
+    private_usage = private_usage_snapshot.check(snapshot.get("privateUsage") or [])
     _ensure_empty()
+    if not caller().admin_port:
+        # 批准只有管理端口给得了：员工一边恢复，开关不恢复、清单回到待批、用量不收（用量只在批准之下才收）
+        private_switch, private_folders, private_usage = None, private_folders_snapshot.demote(private_folders), []
 
     expected = _checksum(snapshot)
     summary = {name: len(snapshot[name]) for name in (*TYPES, "events")}
@@ -211,4 +220,6 @@ def restore(
         and isinstance(r.get("name"), str) and 1 <= len(r["name"]) <= 64])
     if snapshot.get("activityAsked"):
         live_ask.restore_asked(snapshot["activityAsked"])
+    private_folders_snapshot.restore(private_switch, private_folders)  # v2.66
+    private_usage_snapshot.restore(private_usage)
     return {"dryRun": False, "checksum": expected, "summary": summary, "rebuilt": rebuild()}

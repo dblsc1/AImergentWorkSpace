@@ -123,11 +123,21 @@
   }
   function fmtHm(sec) { var m = Math.round(Math.max(0, sec) / 60); return Math.floor(m / 60) + " 小时 " + m % 60 + " 分钟"; }
   function tokensTail(s, sep) { return s.tokens ? sep + "token " + fmtTokens(s.tokens) : ""; }   // 没有运行报过用量就不出现
-  function subtitle(win, s) { return "agent " + win.label + "工作了 " + fmtHm(s.sec) + "，并行峰值 " + s.peak + "，现在有 " + s.working + " 个正在工作" + tokensTail(s, "，"); }
+  // 私人 token（「三十七」6）：区间合计的 输入 + 输出（agents/private-usage）；是 0 或读不到 = 不出现
+  var PRIVATE_USAGE = "agents/private-usage";
+  function localDay(t) { var d = new Date(t); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+  function privateUsageUrl(win) { return PRIVATE_USAGE + "?from=" + localDay(win.from) + "&to=" + localDay(win.to - 1); }
+  function privateOf(res) {
+    if (!res || !res.tokens) return null;
+    var n = (res.tokens.input || 0) + (res.tokens.output || 0);
+    return n > 0 ? { tokens: n } : null;
+  }
+  function privateTail(s, sep) { return s.priv ? sep + "私人 token " + fmtTokens(s.priv.tokens) : ""; }
+  function subtitle(win, s) { return "agent " + win.label + "工作了 " + fmtHm(s.sec) + "，并行峰值 " + s.peak + "，现在有 " + s.working + " 个正在工作" + tokensTail(s, "，") + privateTail(s, "，"); }
   // 混合页小字（「十七」1）：你 x · 代理 y [· 效率] · 代理并行峰值 n · 现在有 m 个正在工作
   function mixedSubtitle(humanSec, s) {
     var eff = Cs.efficiencyLine(humanSec, s.sec);
-    return "你 " + Cs.fmtHours(humanSec) + " · 代理 " + Cs.fmtHours(s.sec) + (eff ? " · " + eff.line : "") + " · 代理并行峰值 " + s.peak + " · 现在有 " + s.working + " 个正在工作" + tokensTail(s, " · ");
+    return "你 " + Cs.fmtHours(humanSec) + " · 代理 " + Cs.fmtHours(s.sec) + (eff ? " · " + eff.line : "") + " · 代理并行峰值 " + s.peak + " · 现在有 " + s.working + " 个正在工作" + tokensTail(s, " · ") + privateTail(s, " · ");
   }
   // 窗口里干活最久的 tool（左上角头像用）；没有 = null
   function topTool(runs) {
@@ -177,7 +187,7 @@
     return { projects: list, project: projectId || "", tasks: tasks, task: taskId && tasks.some(function (t) { return t.id === taskId; }) ? taskId : "" };
   }
 
-  var api = { fmtTokens: fmtTokens, tokensText: tokensText, splitRetained: splitRetained, statusText: statusText, sourceText: sourceText, durText: durText, historyOf: historyOf, placeOptions: placeOptions, windowOf: windowOf, scaleOf: scaleOf, pickRange: pickRange, dayTicks: dayTicks, mixedSubtitle: mixedSubtitle, groupRuns: groupRuns, segmentsOf: segmentsOf, focusSpans: focusSpans, currentProject: currentProject, rankGroups: rankGroups,
+  var api = { fmtTokens: fmtTokens, privateOf: privateOf, privateUsageUrl: privateUsageUrl, tokensText: tokensText, splitRetained: splitRetained, statusText: statusText, sourceText: sourceText, durText: durText, historyOf: historyOf, placeOptions: placeOptions, windowOf: windowOf, scaleOf: scaleOf, pickRange: pickRange, dayTicks: dayTicks, mixedSubtitle: mixedSubtitle, groupRuns: groupRuns, segmentsOf: segmentsOf, focusSpans: focusSpans, currentProject: currentProject, rankGroups: rankGroups,
     ticks: ticks, summary: summary, subtitle: subtitle, topTool: topTool, fmtHm: fmtHm, DEFAULT_HOURS: DEFAULT_HOURS, REFRESH_MS: REFRESH_MS };
 
   // ── 接线 ─────────────────────────────────────────────
@@ -285,6 +295,7 @@
     function render(res, now, human) {
       var win = windowOf(mode, hours, now), L = scaleOf(win), runs = (res && res.agents) || [];
       var groups = rankGroups(groupRuns(runs), now), s = summary(groups, runs);
+      s.priv = priv;
       var humanSec = mixed ? paintMe(human, win, L, now) : 0;
       sub.textContent = mixed ? mixedSubtitle(humanSec, s) : subtitle(win, s); sub.style.visibility = res ? "" : "hidden";
       var tk = win.mode === "default" ? dayTicks(L) : ticks(win.from, win.to).map(function (t) { return { x: Pr.xOf(L, t.t), label: t.label }; });
@@ -323,7 +334,7 @@
       });
     }
 
-    var last = { res: null, now: Date.now(), human: null };
+    var last = { res: null, now: Date.now(), human: null }, priv = null;   // priv：最近一次读到的私人 token（privateOf 的结果）
 
     // ── 卡片详情（「二十」）：卡片放大成一块盖住标尺与卡片栏的面板，左大立绘，右边每条运行一张小卡 ──
     var detailKey = null, detailEl = null, dirty = false, lastDetailKey = "", greetOnce = false;
@@ -439,9 +450,11 @@
     }
     function load() {
       var now = Date.now(), win = windowOf(mode, hours, now), my = ++seq;
-      Promise.all([ctx.getJson("views/time-lanes?since=" + encodeURIComponent(new Date(win.from).toISOString())), mixed ? loadHuman(win, now) : null]).then(function (r) {
+      Promise.all([ctx.getJson("views/time-lanes?since=" + encodeURIComponent(new Date(win.from).toISOString())), mixed ? loadHuman(win, now) : null,
+        Promise.resolve(ctx.getJson(privateUsageUrl(win))).then(privateOf, function () { return null; })]).then(function (r) {
         var res = r[0];
         if (!opened || my !== seq || !res || !res.agents) return;
+        priv = r[2];
         last = { res: res, now: now, human: r[1] }; render(res, now, r[1]);
         if (flyPending) { flyPending = false; flyIn(); }
       });

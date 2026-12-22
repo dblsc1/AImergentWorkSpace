@@ -8,6 +8,8 @@ test_planner_crud.py / test_events_contract.py / test_gantt.py 里覆盖。
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 API = "/api/core"
 PLANNER = f"{API}/planner"
 EXPORT = f"{API}/export"
@@ -52,6 +54,8 @@ _COLLECTIONS = (
     "activity_secretary_reports", "activity_questions",
     # v2.44 代理去向规则。
     "agent_place_rules", "agent_name_rules",
+    # v2.66 私人文件夹：用量、清单、开关（随导出 / 恢复走）。
+    "agent_private_usage", "agent_private_folders", "agent_private_folder_switches",
 )
 
 
@@ -193,3 +197,24 @@ def test_export_is_read_only(client):
     after = _collection_counts()
 
     assert before == after, "导出端点不许改变任何集合的文档数"
+
+
+def test_export_carries_the_private_folder_sections_and_stays_read_only(client):
+    """v2.66：开关、清单、用量随导出走；没有就不出这三个键；导出不改任何集合。"""
+    keys = ("privateFolderSwitch", "privateFolders", "privateUsage")
+    assert not set(keys) & set(client.get(EXPORT).json())
+    base = f"{API}/agents"
+    client.put(f"{base}/private-folders/allowed", json={"allowed": True}, headers={"X-Nexus-Port": "admin"})
+    folder = client.post(f"{base}/private-folders", json={"path": "/home/a/x/", "clientKey": "m1"}).json()
+    client.post(f"{base}/private-folders/decision", json={"id": folder["id"], "decision": "approved"}, headers={"X-Nexus-Port": "admin"})
+    day = datetime.now(timezone.utc).date().isoformat()
+    tokens = {"input": 5, "cachedInput": 0, "output": 0, "reasoningOutput": 0}
+    assert client.post(f"{base}/private-usage", json={"date": day, "clientKey": "m1", "tokens": tokens}).status_code == 200
+
+    before = _collection_counts()
+    body = client.get(EXPORT).json()
+    assert _collection_counts() == before
+    assert set(keys) <= set(body)
+    assert body["privateFolderSwitch"]["allowed"] is True
+    assert [(f["path"], f["status"]) for f in body["privateFolders"]] == [("/home/a/x", "approved")]
+    assert body["privateUsage"] == [{"date": day, "clientKey": "m1", "input": 5, "cachedInput": 0, "output": 0, "reasoningOutput": 0}]

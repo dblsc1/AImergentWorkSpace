@@ -92,9 +92,10 @@
 .hs-label { font-size: var(--fs-sub); color: var(--ink-3); }
 .hs-snip { margin-top: 8px; }
 .hs-pre { margin: 4px 0 0; padding: 6px 8px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; font: var(--fs-sub)/1.4 var(--font-mono, monospace); }
-.hs-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.hs-list, .hs-folders { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .hs-item { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .hs-item-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hs-item-meta { color: var(--ink-3); font: var(--fs-sub) var(--font-mono, monospace); }
+.hs-folder-path { flex: 1 1 14em; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; font: var(--fs-sub) var(--font-mono, monospace); }
 .hs-scope { font-size: var(--fs-sub); padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
 .hs-offscreen { position: fixed; left: -9999px; top: 0; }

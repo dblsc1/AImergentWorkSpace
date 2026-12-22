@@ -96,6 +96,8 @@ _COLLECTIONS = (
     "activity_secretary_reports", "activity_questions",
     # v2.44 代理去向规则。
     "agent_place_rules", "agent_name_rules",
+    # v2.66 私人文件夹：用量、清单、开关（随导出 / 恢复走）。
+    "agent_private_usage", "agent_private_folders", "agent_private_folder_switches",
 )
 
 

@@ -118,6 +118,19 @@ assert.strictEqual(A.summary(A.groupRuns(tk), tk).tokens, 1200);
 assert.strictEqual(A.subtitle(A.windowOf("day", 3, now), { sec: 3900, peak: 0, working: 0, tokens: 1200 }), "agent 今天工作了 1 小时 5 分钟，并行峰值 0，现在有 0 个正在工作，token 1.2k");
 assert.ok(A.mixedSubtitle(0, { sec: 0, peak: 0, working: 0, tokens: 2500000 }).endsWith("现在有 0 个正在工作 · token 2.50M"));
 assert.deepStrictEqual(A.historyOf(A.groupRuns(tk)[0], now).map((x) => [x.runId, x.tokens && x.tokens.input, x.model]), [["u2", null, null], ["u1", 1000, "gpt-x"]]);
+// 私人 token（「三十七」6）：输入 + 输出 > 0 才多一段；是 0 / 读不到 / 形状不对 = 句子逐字不变
+const day = A.windowOf("day", 3, now);
+assert.deepStrictEqual(A.privateOf({ tokens: { input: 250000, cachedInput: 9, output: 50000, reasoningOutput: 0 }, days: [] }), { tokens: 300000 });
+assert.deepStrictEqual(A.privateOf({ tokens: { input: 5, cachedInput: 0, output: 0, reasoningOutput: 0 } }), { tokens: 5 });
+assert.strictEqual(A.privateOf({ tokens: { input: 0, cachedInput: 7, output: 0, reasoningOutput: 3 } }), null);
+assert.strictEqual(A.privateOf(null), null); assert.strictEqual(A.privateOf({ total: 0, items: [] }), null);
+const base = A.subtitle(day, { sec: 3900, peak: 0, working: 0, tokens: 1200 });
+assert.strictEqual(A.subtitle(day, { sec: 3900, peak: 0, working: 0, tokens: 1200, priv: { tokens: 300000 } }), base + "，私人 token 300k");
+assert.strictEqual(A.subtitle(day, { sec: 3900, peak: 0, working: 0, priv: null }), A.subtitle(day, { sec: 3900, peak: 0, working: 0 }));
+assert.strictEqual(A.subtitle(day, { sec: 3900, peak: 0, working: 0, tokens: 1200, priv: null }), base);
+assert.ok(A.mixedSubtitle(0, { sec: 0, peak: 0, working: 0, tokens: 2500000, priv: { tokens: 300000 } }).endsWith("现在有 0 个正在工作 · token 2.50M · 私人 token 300k"));
+assert.ok(A.mixedSubtitle(0, { sec: 0, peak: 0, working: 0, priv: { tokens: 0 } }).endsWith("现在有 0 个正在工作 · 私人 token 0"));
+assert.strictEqual(A.privateUsageUrl(A.windowOf("day", 3, now)), "agents/private-usage?from=2026-11-11&to=2026-11-12");   // 窗口 = 11-11 12:00 – 11-12 12:00（本地日）
 // 归属下拉：项目全列；任务不含未分类桶与已完成的，第一项「不挂任务」；当前任务已完成仍列出
 const pjs = [{ id: "p1", name: "数学", unclassifiedTaskId: "u1", tasks: [{ id: "u1", name: "未分类" }, { id: "a", name: "作业" }, { id: "b", name: "旧的", done: true }] }, { id: "p2", name: "钢琴", tasks: [] }];
 let po = A.placeOptions(pjs, "p1", "a");

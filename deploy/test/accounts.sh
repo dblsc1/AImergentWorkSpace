@@ -80,6 +80,30 @@ if [ -n "${HONEYCOMB_ADMIN_BASE:-}" ]; then
   check "bob 发得出设备令牌" "$([ -n "$BOB_TOKEN" ] && echo yes || echo no)" yes
   check "bob 的设备令牌在员工端口能用" "$(code -H "Authorization: Bearer $BOB_TOKEN" "$BASE/api/core/views/tree")" 200
   check "bob 的设备令牌在管理端口被拒" "$(code -H "Authorization: Bearer $BOB_TOKEN" "$ADM/api/core/views/tree")" 302
+
+  # ── 私人文件夹（nexus-core v2.66 + auth.gate v1.11）：开关与批准只能从管理端口来。alice 这时还在看 bob ──
+  PF=api/core/agents/private-folders
+  J=(-X POST -H 'Content-Type: application/json')
+  ASK='{"path":"/home/bob/diary","clientKey":"ci-pc"}'
+  USE="{\"date\":\"$(date -u +%F)\",\"clientKey\":\"ci-pc\",\"tokens\":{\"input\":7,\"cachedInput\":0,\"output\":3,\"reasoningOutput\":0}}"
+  check "bob 自己开不了开关" "$(code -b "$BB" "${J[@]}" -X PUT -d '{"allowed":true}' "$BASE/$PF/allowed")" 403
+  check "bob 自带 X-Nexus-Port: admin 也开不了开关" \
+    "$(code -b "$BB" -H 'X-Nexus-Port: admin' "${J[@]}" -X PUT -d '{"allowed":true}' "$BASE/$PF/allowed")" 403
+  check "开关没开：bob 申请不了" "$(code -b "$BB" "${J[@]}" -d "$ASK" "$BASE/$PF")" 403
+  check "alice 在管理端口替 bob 打开开关" "$(code -b "$AA" "${J[@]}" -X PUT -d '{"allowed":true}' "$ADM/$PF/allowed")" 200
+  check "管理端口上申请不了（申请只在员工一边）" "$(code -b "$AA" "${J[@]}" -d "$ASK" "$ADM/$PF")" 403
+  FID=$("${C[@]}" -b "$BB" "${J[@]}" -d "$ASK" "$BASE/$PF" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))' 2>/dev/null || true)
+  check "bob 申请出一项" "$([ -n "$FID" ] && echo yes || echo no)" yes
+  DECIDE="{\"id\":\"$FID\",\"decision\":\"approved\"}"
+  check "bob 自己批准不了" "$(code -b "$BB" "${J[@]}" -d "$DECIDE" "$BASE/$PF/decision")" 403
+  check "bob 自带 X-Nexus-Port: admin 也批准不了" "$(code -b "$BB" -H 'X-Nexus-Port: admin' "${J[@]}" -d "$DECIDE" "$BASE/$PF/decision")" 403
+  check "批准之前 bob 报不了私人用量" "$(code -b "$BB" "${J[@]}" -d "$USE" "$BASE/api/core/agents/private-usage")" 403
+  check "alice 在管理端口批准" "$(code -b "$AA" "${J[@]}" -d "$DECIDE" "$ADM/$PF/decision")" 200
+  check "bob 看到开关已开、这一项已批准" \
+    "$("${C[@]}" -b "$BB" "$BASE/$PF" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["allowed"], [f["status"] for f in d["folders"]])')" "True ['approved']"
+  check "批准之后 bob 报得了私人用量" "$(code -b "$BB" "${J[@]}" -d "$USE" "$BASE/api/core/agents/private-usage")" 200
+  check "carol 看不到 bob 的清单" \
+    "$("${C[@]}" -b "$A" "$BASE/$PF" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["allowed"], d["folders"])')" "False []"
 fi
 
 [ "$fail" = 0 ] && echo "✅ 多账号全部通过" || { echo "❌ 有失败"; exit 1; }

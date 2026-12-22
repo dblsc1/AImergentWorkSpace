@@ -129,7 +129,7 @@ def test_settings_section_holds_four_separate_cards_after_the_three(browser, bas
         st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
         st.page.wait_for_selector('[data-card="detector"]:not([hidden])')
         assert st.page.locator(".hs-title").inner_text() == "设置"
-        assert st.page.locator(".hp-card h3").all_inner_texts() == ["用时", "逐任务用时", "窗口记录", "Agent 令牌", "AI 权限", "活动检测", "分类", "密码"]
+        assert st.page.locator(".hp-card h3").all_inner_texts() == ["用时", "逐任务用时", "窗口记录", "Agent 令牌", "AI 权限", "活动检测", "分类", "私人文件夹", "密码"]
         assert st.page.locator(".hs-card p").count() == 0 or all(not p.is_visible() for p in st.page.locator(".hs-card p").all())   # 没有说明段落：只有（藏着的）结果提示
         assert st.page.locator(".hs-scopes .hs-opt").all_inner_texts() == ["只上报", "只读", "读写"]
         assert st.page.locator(".hs-scopes input:checked").evaluate("e => e.value") == "write"   # 三十八·9：缺省读写
@@ -461,3 +461,229 @@ def test_password_card_is_absent_while_viewing_and_for_the_shared_password_ident
         _open_settings(st, me_user={"id": "u_local", "name": "local"})
         st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
         assert st.page.locator('[data-card="password"]').is_hidden()
+
+
+# ── 私人文件夹（三十八·11） ──
+EVIL_PATH = "/home/mallory/<img src=x onerror=alert(1)>"
+LONG_PATH = "/srv/" + "x" * 595   # 600 个字符，没有任何可断的地方
+FOLDERS = [{"id": "f1", "path": "/home/dev/diary", "clientKey": "k1", "status": "pending", "requestedAt": "2026-12-22T08:00:00Z", "decidedAt": None},
+           {"id": "f2", "path": "D:\\notes", "clientKey": "k1", "status": "approved", "requestedAt": "2026-12-22T09:00:00Z", "decidedAt": "2026-12-22T10:00:00Z"},
+           {"id": "f3", "path": "/home/dev/old", "clientKey": "k1", "status": "rejected", "requestedAt": "2026-12-21T09:00:00Z", "decidedAt": "2026-12-21T10:00:00Z"},
+           {"id": "f4", "path": "/home/dev/gone", "clientKey": "k1", "status": "withdrawn", "requestedAt": "2026-12-20T09:00:00Z", "decidedAt": None}]
+CARD = '[data-card="private-folders"]'
+
+
+class FolderStub:
+    """agents/private-folders 的桩。calls = (方法, 后缀, 体)。hold：写请求先扣着，由测试放行。fail：写请求回这个状态。"""
+
+    def __init__(self, page: Any, *, folders: list[dict] | None = None, allowed: bool = True, status: int = 200, hold: bool = False, fail: int | None = None) -> None:
+        self.folders = [dict(f) for f in (FOLDERS if folders is None else folders)]
+        self.allowed, self.status, self.hold, self.fail = allowed, status, hold, fail
+        self.calls: list[tuple[str, str, Any]] = []
+        self.held: list[Any] = []
+        page.route(re.compile(r".*/api/core/agents/private-folders(/withdraw|/decision|/allowed)?$"), self.answer)
+
+    def answer(self, route: Any) -> None:
+        r = route.request
+        suffix = r.url.split("private-folders", 1)[1]
+        body = json.loads(r.post_data) if r.post_data else None
+        self.calls.append((r.method, suffix, body))
+        if r.method == "GET":
+            if self.status != 200:
+                route.fulfill(status=self.status, content_type="application/json", body='{"detail":"Not Found"}')
+            else:
+                route.fulfill(status=200, content_type="application/json", body=json.dumps({"allowed": self.allowed, "folders": self.folders}))
+        elif self.hold:
+            self.held.append(route)
+        else:
+            self.finish(route)
+
+    def finish(self, route: Any) -> None:
+        r = route.request
+        suffix = r.url.split("private-folders", 1)[1]
+        body = json.loads(r.post_data)
+        if self.fail:
+            route.fulfill(status=self.fail, content_type="application/json", body=json.dumps({"detail": "路径 <b>不对</b>"}))
+            return
+        if suffix == "/allowed":
+            self.allowed = body["allowed"]
+        else:
+            f = next(x for x in self.folders if x["id"] == body["id"])
+            f["status"] = "withdrawn" if suffix == "/withdraw" else body["decision"]
+        route.fulfill(status=200, content_type="application/json", body="{}")
+
+    def writes(self) -> list[tuple[str, str, Any]]:
+        return [c for c in self.calls if c[0] != "GET"]
+
+
+def _open_folders(st: Any, *, viewing: bool = False, **kw: Any) -> FolderStub:
+    stub = FolderStub(st.page, **kw)
+    _open_settings(st, viewing={"id": "u2", "name": "小王"} if viewing else None)
+    st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
+    return stub
+
+
+def _rows(st: Any) -> list[list[str]]:
+    return st.page.locator(CARD + " .hs-item").evaluate_all("els => els.map(e => [...e.children].map(c => c.textContent))")
+
+
+def test_private_folders_card_sits_between_classify_and_password_and_lists_full_paths(browser, base) -> None:  # noqa: F811  三十八·11
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        _open_folders(st)
+        st.page.wait_for_selector(CARD + ":not([hidden])")
+        assert st.page.locator(".hs-card h3").all_inner_texts() == ["Agent 令牌", "AI 权限", "活动检测", "分类", "私人文件夹", "密码"]
+        assert _rows(st) == [["/home/dev/diary", "待批准", "撤回"], ["D:\\notes", "已批准", "撤回"], ["/home/dev/old", "已拒绝"], ["/home/dev/gone", "已撤回"]]
+        assert st.page.locator(CARD + " .hs-folder-path").first.evaluate("e => getComputedStyle(e).fontFamily").lower().find("mono") >= 0
+        assert st.page.locator(CARD + " label:has-text('允许私人文件夹')").is_hidden()      # 自己看自己没有开关
+        assert st.page.locator(CARD + " .hs-msg:not([hidden])").count() == 0                  # allowed 为真：没有「没开放」那一行
+
+
+def test_private_folders_card_hidden_on_old_backend_and_when_closed_and_empty(browser, base) -> None:  # noqa: F811  三十八·11
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        _open_folders(st, status=404)
+        st.page.wait_for_selector('[data-card="tiers"]:not([hidden])')
+        st.page.wait_for_timeout(300)
+        assert st.page.locator(CARD).is_hidden()
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        _open_folders(st, folders=[], allowed=False)
+        st.page.wait_for_selector('[data-card="tiers"]:not([hidden])')
+        st.page.wait_for_timeout(300)
+        assert st.page.locator(CARD).is_hidden()
+    with open_stage(browser, base, width=1600, setup=_day) as st:   # 管理员看成员：总是出
+        _open_folders(st, viewing=True, folders=[], allowed=False)
+        st.page.wait_for_selector(CARD + ":not([hidden])")
+    with open_stage(browser, base, width=1600, setup=_day) as st:   # 读不到时管理员看成员也不出
+        _open_folders(st, viewing=True, status=404)
+        st.page.wait_for_selector('[data-card="tiers"]:not([hidden])')
+        st.page.wait_for_timeout(300)
+        assert st.page.locator(CARD).is_hidden()
+
+
+def test_not_allowed_shows_the_line_on_top_and_keeps_the_statuses(browser, base) -> None:  # noqa: F811  三十八·11
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        _open_folders(st, allowed=False)
+        st.page.wait_for_selector(CARD + ":not([hidden])")
+        assert st.page.locator(CARD + " .hs-msg:not([hidden])").all_inner_texts() == ["管理员没有开放私人文件夹"]
+        assert st.page.locator(CARD).evaluate("e => [...e.children].findIndex(c => c.textContent === '管理员没有开放私人文件夹') < [...e.children].findIndex(c => c.tagName === 'UL')")
+        assert [r[1] for r in _rows(st)] == ["待批准", "已批准", "已拒绝", "已撤回"]
+
+
+def test_withdraw_posts_the_id_and_rereads(browser, base) -> None:  # noqa: F811  三十八·11
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        stub = _open_folders(st)
+        st.page.wait_for_selector(CARD + " .hs-item")
+        st.page.locator(CARD + " .hs-item").nth(1).locator("button:has-text('撤回')").click()
+        st.page.wait_for_function("() => document.querySelectorAll('[data-card=\"private-folders\"] .hs-item')[1].textContent.includes('已撤回')")
+        assert stub.writes() == [("POST", "/withdraw", {"id": "f2"})]
+        assert [c[0] for c in stub.calls].count("GET") == 2     # 成功后重读
+
+
+def test_admin_viewing_sees_the_switch_and_the_right_buttons(browser, base) -> None:  # noqa: F811  三十八·11
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        stub = _open_folders(st, viewing=True)
+        st.page.wait_for_selector(CARD + ":not([hidden])")
+        assert st.page.locator(CARD + " label:has-text('允许私人文件夹') input").is_checked()
+        assert st.page.locator(CARD).evaluate("e => e.children[1].textContent") == "允许私人文件夹"
+        assert _rows(st) == [["/home/dev/diary", "待批准", "批准", "拒绝"], ["D:\\notes", "已批准", "取消批准"], ["/home/dev/old", "已拒绝", "批准"], ["/home/dev/gone", "已撤回"]]
+        assert st.page.locator(CARD + " button:has-text('撤回')").count() == 0
+        rows = st.page.locator(CARD + " .hs-item")
+        rows.nth(0).locator("button:has-text('拒绝')").click()
+        st.page.wait_for_function("() => document.querySelectorAll('[data-card=\"private-folders\"] .hs-item')[0].textContent.includes('已拒绝')")
+        rows.nth(0).locator("button:has-text('批准')").click()
+        st.page.wait_for_function("() => document.querySelectorAll('[data-card=\"private-folders\"] .hs-item')[0].textContent.includes('已批准')")
+        rows.nth(0).locator("button:has-text('取消批准')").click()
+        st.page.wait_for_function("() => document.querySelectorAll('[data-card=\"private-folders\"] .hs-item')[0].textContent.includes('已拒绝')")
+        rows.nth(1).locator("button:has-text('取消批准')").click()
+        st.page.wait_for_function("() => document.querySelectorAll('[data-card=\"private-folders\"] .hs-item')[1].textContent.includes('已拒绝')")
+        rows.nth(2).locator("button:has-text('批准')").click()
+        st.page.wait_for_function("() => document.querySelectorAll('[data-card=\"private-folders\"] .hs-item')[2].textContent.includes('已批准')")
+        assert [c[2] for c in stub.writes()] == [{"id": "f1", "decision": "rejected"}, {"id": "f1", "decision": "approved"}, {"id": "f1", "decision": "rejected"},
+                                                 {"id": "f2", "decision": "rejected"}, {"id": "f3", "decision": "approved"}]
+
+
+def test_admin_switch_puts_allowed_with_a_strict_boolean(browser, base) -> None:  # noqa: F811  三十八·11
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        stub = _open_folders(st, viewing=True)
+        st.page.wait_for_selector(CARD + ":not([hidden])")
+        st.page.locator(CARD + " label:has-text('允许私人文件夹') input").click()
+        st.page.wait_for_selector(CARD + " .hs-msg:not([hidden])")
+        assert st.page.locator(CARD + " .hs-msg:not([hidden])").inner_text() == "管理员没有开放私人文件夹"
+        assert stub.writes() == [("PUT", "/allowed", {"allowed": False})]
+        st.page.locator(CARD + " label:has-text('允许私人文件夹') input").check()
+        st.page.wait_for_function("() => document.querySelector('[data-card=\"private-folders\"] .hs-msg').hidden")
+        assert stub.writes()[-1] == ("PUT", "/allowed", {"allowed": True})
+
+
+def test_a_control_is_disabled_while_in_flight_so_two_clicks_send_one_request(browser, base) -> None:  # noqa: F811  三十八·11
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        stub = _open_folders(st, viewing=True, hold=True)
+        st.page.wait_for_selector(CARD + " .hs-item")
+        btn = st.page.locator(CARD + " .hs-item").nth(0).locator("button:has-text('批准')")
+        btn.click()
+        st.page.wait_for_function("() => [...document.querySelectorAll('[data-card=\"private-folders\"] button, [data-card=\"private-folders\"] input')].every(e => e.disabled)")
+        btn.click(force=True)
+        st.page.wait_for_timeout(200)
+        assert len(stub.writes()) == 1 and len(stub.held) == 1
+        stub.finish(stub.held[0])
+        st.page.wait_for_function("() => document.querySelectorAll('[data-card=\"private-folders\"] .hs-item')[0].textContent.includes('已批准')")
+        assert not st.page.locator(CARD + " button:disabled").count()
+
+
+def test_a_failed_write_shows_the_servers_detail_as_text_and_restores_the_switch(browser, base) -> None:  # noqa: F811  三十八·11
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        stub = _open_folders(st, viewing=True, fail=409)
+        st.page.wait_for_selector(CARD + ":not([hidden])")
+        st.page.locator(CARD + " label:has-text('允许私人文件夹') input").click()
+        st.page.wait_for_function("() => document.querySelector('[data-card=\"private-folders\"] .hs-msg:not([hidden])')")
+        assert st.page.locator(CARD + " .hs-msg:not([hidden])").inner_text() == "路径 <b>不对</b>"
+        assert st.page.locator(CARD + " .hs-msg b").count() == 0
+        assert st.page.locator(CARD + " label:has-text('允许私人文件夹') input").is_checked()      # 退回服务端的样子
+        st.page.locator(CARD + " .hs-item").nth(0).locator("button:has-text('拒绝')").click()
+        st.page.wait_for_function("() => !document.querySelector('[data-card=\"private-folders\"] button:disabled')")
+        assert _rows(st)[0] == ["/home/dev/diary", "待批准", "批准", "拒绝"]
+        assert len(stub.writes()) == 2
+
+
+def test_paths_are_shown_literally_and_in_full_without_widening_the_page(browser, base) -> None:  # noqa: F811  三十八·11
+    folders = [{**FOLDERS[0], "id": "e1", "path": EVIL_PATH}, {**FOLDERS[0], "id": "e2", "path": LONG_PATH}]
+    for viewing in (False, True):
+        with open_stage(browser, base, width=1100, setup=_day) as st:
+            dialogs: list[str] = []
+            st.page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+            _open_folders(st, viewing=viewing, folders=folders)
+            st.page.wait_for_selector(CARD + " .hs-item")
+            assert [r[0] for r in _rows(st)] == [EVIL_PATH, LONG_PATH]
+            assert st.page.locator(CARD + " img").count() == 0
+            assert st.page.locator(CARD + " .hs-item").evaluate_all("els => els.map(e => e.querySelector('*').textContent.length)") == [len(EVIL_PATH), 600]
+            attrs = st.page.locator(CARD + " .hs-item *").evaluate_all("els => els.flatMap(e => [e.title, e.id, e.getAttribute('href') || '', e.className])")
+            assert not any("mallory" in a or "xxxx" in a or "e1" == a or "e2" == a for a in attrs), attrs
+            st.page.wait_for_timeout(200)
+            assert dialogs == []
+            assert st.page.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"), "出现了横向滚动"
+            box = st.page.locator(CARD).bounding_box()
+            long_box = st.page.locator(CARD + " .hs-folder-path").nth(1).bounding_box()
+            assert long_box["x"] + long_box["width"] <= box["x"] + box["width"] + 1
+            assert long_box["height"] > 20      # 换行了，不是被截成一行
+
+
+def test_folder_paths_keep_every_space_the_server_sent(browser, base) -> None:  # noqa: F811  审核 2026-12-23：管理员看到的要和存的一样
+    paths = ["/home/dev/a  b", "/home/dev/a b", "/home/dev/a   已批准"]
+    folders = [{"id": f"f{i}", "path": p, "clientKey": "m1", "status": "pending", "requestedAt": "2026-12-23T00:00:00+00:00", "decidedAt": None}
+               for i, p in enumerate(paths)]
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        _open_folders(st, viewing=True, folders=folders)
+        st.page.wait_for_selector(CARD + ":not([hidden])")
+        assert st.page.locator(CARD + " .hs-folder-path").all_inner_texts() == paths
+
+
+def test_card_stays_with_a_line_when_the_reread_after_a_write_fails(browser, base) -> None:  # noqa: F811  审核 2026-12-23
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        stub = _open_folders(st)
+        st.page.wait_for_selector(CARD + ":not([hidden])")
+        before = _rows(st)
+        stub.status = 500
+        st.page.locator(CARD + " .hs-item").nth(0).locator("button:has-text('撤回')").click()
+        st.page.wait_for_function("() => [...document.querySelectorAll('[data-card=\"private-folders\"] .hs-msg:not([hidden])')].some(e => e.textContent.includes('清单没读到'))")
+        assert st.page.locator(CARD).is_visible() and _rows(st) == before
+        assert st.page.locator(CARD + " .hs-msg:not([hidden])").inner_text() == "清单没读到（HTTP 500）"
+        assert st.page.locator(CARD + " button:disabled").count() == 0

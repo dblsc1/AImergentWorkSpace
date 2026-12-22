@@ -1449,7 +1449,7 @@ def test_clock_short_press_opens_the_human_page_below_the_clock_and_closes_on_ou
         st.page.click("#stClock")
         menu = st.page.locator(".cm-panel")
         assert menu.is_visible()
-        assert st.page.locator(".cm-panel .hp-card h3").all_inner_texts() == ["用时", "逐任务用时", "窗口记录", "Agent 令牌", "AI 权限", "活动检测", "分类", "密码"]
+        assert st.page.locator(".cm-panel .hp-card h3").all_inner_texts() == ["用时", "逐任务用时", "窗口记录", "Agent 令牌", "AI 权限", "活动检测", "分类", "私人文件夹", "密码"]
         top = st.box(".cm-panel")
         clock = st.box("#stClock")
         assert top["y"] >= clock["y"] + clock["height"]                                          # 在时钟下方
