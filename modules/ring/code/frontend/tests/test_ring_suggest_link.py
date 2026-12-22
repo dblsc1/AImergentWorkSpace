@@ -66,4 +66,4 @@ def test_link_visible_without_gateway_nav(browser, static_base_url):
     """没注入页签配置（直接打开文件、单测）时不猜，照常显示。"""
     with open_page(browser, static_base_url, 200, 1) as (page, _urls):
         page.wait_for_selector("#suggest-link:not([hidden])")
-        assert page.inner_text("#suggest-link") == "1 条待确认 → 待批准"
+        assert page.inner_text("#suggest-link") == "1 条待确认 → AI 决策"
