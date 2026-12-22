@@ -64,7 +64,7 @@
                          （v1.8）并能建账号、停用 / 启用、重设成员密码。空 = 关
     AUTH_ADMIN_BIND / AUTH_EMPLOYEE_BIND
                          （v1.10）管理端口 / 员工端口的对外地址（如 127.0.0.1:8831）。只用来在「登错端口」的
-                         403 里告诉登录页端口号（取最后一个冒号后面的数）；没设 = 回 null。端口本身由网关定
+                         403 里告诉登录页端口号（取最后一个冒号后面的数，只写端口也认）；没设 = 回 null。端口本身由网关定
 
 为什么不给默认口令
   给了就一定会有人原样部署上公网。关键配置不许弱默认值 ——
@@ -172,9 +172,10 @@ TEAM_ADMINS = frozenset(n.strip().lower() for n in os.environ.get("AUTH_TEAM_ADM
 
 
 def _bind_port(bind: str) -> int | None:
-    """``127.0.0.1:8831`` → 8831：最后一个冒号后面的数；没有冒号、不是数字、不在 1–65535 都是 None。"""
-    _, colon, tail = bind.strip().rpartition(":")
-    return int(tail) if colon and tail.isascii() and tail.isdigit() and 1 <= int(tail) <= 65535 else None
+    """``127.0.0.1:8831`` → 8831：最后一个冒号后面的数（compose 也收只写端口的 ``8831``，同样认）；
+    不是数字、不在 1–65535 都是 None。"""
+    tail = bind.strip().rpartition(":")[2]
+    return int(tail) if tail.isascii() and tail.isdigit() and 1 <= int(tail) <= 65535 else None
 
 
 # v1.10：登错端口的 403 里给登录页的端口号（启动时读一次）
