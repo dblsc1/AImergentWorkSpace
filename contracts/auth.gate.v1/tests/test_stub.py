@@ -2563,6 +2563,26 @@ def test_admin_side_without_viewing_only_opens_admin_pages(ports, users):
     assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/verify", cookie=alice)[0] == 403
 
 
+def test_admin_side_double_encoded_and_semicolon_paths_stay_admin_pages(ports, users):
+    """解一遍之后仍在 <前缀>admin/ 下、没有点段的写法：nginx 也把它们送到 admin/ 那一段（静态页），这里照 admin 页答。
+    解一遍就出现点段的（%2e%2e、..%2f）在上一条里已经是 403。"""
+    ids = _ids(users)
+    _, alice, _ = _in(ports, ADMIN_SIDE, "alice")
+    for uri in ("/admin/%252e%252e/hive/", "/admin/..;/hive/", "/admin/a%3Fb"):
+        status, h = _check(ports, ADMIN_SIDE, alice, "GET", uri)
+        assert (status, h.get("X-Nexus-Tenant")) == (204, ids["alice"]), uri
+
+
+def test_a_disabled_admin_is_refused_on_the_admin_side(ports, users):
+    _, alice, _ = _in(ports, ADMIN_SIDE, "alice")
+    assert _check(ports, ADMIN_SIDE, alice)[0] == 204
+    assert _cli(users, "disable", "alice").returncode == 0
+    time.sleep(2.6)
+    assert _check(ports, ADMIN_SIDE, alice)[0] == 401
+    assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/team", cookie=alice)[0] in (401, 403)
+    assert _in(ports, ADMIN_SIDE, "alice")[0] == 401
+
+
 def test_admin_side_refuses_any_authorization_header(ports, users):
     _, alice, _ = _in(ports, ADMIN_SIDE, "alice")
     _, bob, _ = _in(ports, EMPLOYEE_SIDE, "bob")
