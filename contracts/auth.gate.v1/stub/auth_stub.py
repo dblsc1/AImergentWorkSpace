@@ -3,7 +3,7 @@
 
 这是什么
   开源版 HoneyComb 需要一道登录门，但不该捆绑任何真实账号系统。
-  本文件用标准库实现 `auth.gate.v1`（v1.4）契约的端点，零第三方依赖、零数据库。
+  本文件用标准库实现 `auth.gate.v1`（v1.8）契约的端点，零第三方依赖、零数据库。
   契约原文：<总入口>/contracts/auth.gate.v1/contract.md
 
 两种登录，可以同时开
@@ -25,7 +25,7 @@
     AUTH_USERS_FILE=./users.json python3 auth_stub.py adduser alice   # 加账号
     AUTH_USERS_FILE=./users.json python3 auth_stub.py                 # 账号模式
     # 本机 HTTP 调试还要加：AUTH_COOKIE_SECURE=false
-  账号命令：adduser <名字> [--id <租户id>] / passwd <名字> / deluser <名字> / users
+  账号命令：adduser <名字> [--id <租户id>] / passwd <名字> / deluser <名字> / disable <名字> / enable <名字> / users
   密码从终端读两遍；非终端（脚本）从标准输入读一行。
   设备令牌（v1.2）：token [<名字>] [--scope report|read|write] [--name <备注>] 打印一个新令牌 /
   revoke [<名字>] 作废这个身份的全部令牌 / revoke-token <令牌 id> 只作废这一个 / tokens [<名字>] 列出
@@ -60,7 +60,8 @@
     AUTH_ANONYMOUS_REPORT  默认 true：单人模式下不带凭据的请求可以上报代理运行（只写泳道，读不到任何东西）。
                          **能连到端口的人都能写**——端口对外开放时请设 false
     AUTH_TEAM_ADMINS     （v1.6）逗号分隔的账号名；这些账号能在「团队」页只读地看别的账号的数据，
-                         （v1.7）并能替成员改三处设置（MEMBER_SETTINGS_WRITES）。空 = 关
+                         （v1.7）并能替成员改三处设置（MEMBER_SETTINGS_WRITES），
+                         （v1.8）并能建账号、停用 / 启用、重设成员密码。空 = 关
 
 为什么不给默认口令
   给了就一定会有人原样部署上公网。关键配置不许弱默认值 ——
@@ -107,6 +108,7 @@ TOKEN2_PREFIX = "hct2"  # v1.4：签名里带范围、令牌 id、到期时刻�
 SCOPES = ("report", "read", "write")  # 严格嵌套：后一个包含前一个
 MAX_LABEL = 64
 MAX_TOKENS = 100  # 每个身份名下未到期的 hct2 令牌上限（吊销 = 删记录，立即腾出名额）
+MAX_ACCOUNTS = 200  # v1.8：网页建账号的上限（账号文件里至多这么多个）
 MAX_TOKENS_TOTAL = 1000  # 全部身份加起来的上限：令牌文件与内存视图有硬顶，不随身份数（含已删账号的残留）无限长
 TOKEN_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 VIEW_COOKIE_NAME = COOKIE_NAME + "_view"  # v1.6：团队管理员「看某个成员」的 cookie
@@ -154,11 +156,13 @@ REPORT_RE = re.compile(re.escape(BASE_PATH) + r"api/core/agents/(?:start|[A-Za-z
 
 
 # ── 账号文件 ─────────────────────────────────────────────────────
-# {"users": {"<名字>": {"id": 租户, "salt": hex, "hash": hex, "sess": hex}}}
+# {"users": {"<名字>": {"id": 租户, "salt": hex, "hash": hex, "sess": hex, "disabled": true（可无）}}}
 # sess 是这个账号的会话盐：改密码、删账号都换掉它，旧 cookie 的签名随之作废。
 
 def _hash(password: str, salt: bytes) -> str:
-    return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+    # surrogatepass：JSON 里能写出落单的代理项（"\ud800"），缺省的编码会抛异常——建账号、改密码、登录都走这里，
+    # 一处兜住，这种密码照常算哈希（普通字符串的结果与以前逐字节相同）。
+    return hashlib.scrypt(password.encode("utf-8", "surrogatepass"), salt=salt, n=2**14, r=8, p=1).hex()
 
 
 def load_users(path: str = "") -> dict:
@@ -481,6 +485,7 @@ class Accounts:
 
     def __init__(self) -> None:
         self.by_id: dict[str, tuple[str, str]] = {}
+        self.disabled: frozenset = frozenset()  # v1.8：停用账号的租户 id；与 by_id 同一次读出
         self.known = False
         self._mtime = None
 
@@ -495,7 +500,7 @@ class Accounts:
                 # 只开共享口令时账号文件本来就不存在：当成空，别每 2 秒报一次错（Windows 验收）。
                 # 但读成功过账号之后文件没了：沿用旧视图（删文件不能让门退回匿名）
                 if not self.by_id:
-                    self.by_id, self.known, self._mtime = {}, True, None
+                    self.by_id, self.disabled, self.known, self._mtime = {}, frozenset(), True, None
                 return
             mtime = (st.st_mtime_ns, st.st_ino, st.st_size)
             if mtime == self._mtime:
@@ -505,6 +510,7 @@ class Accounts:
             if not isinstance(users, dict):
                 raise ValueError("users file")
             by_id = {u["id"]: (name, u["sess"]) for name, u in users.items()}
+            self.disabled = frozenset(u["id"] for u in users.values() if u.get("disabled") is True)
             self.by_id, self.known, self._mtime = by_id, True, mtime  # 先放账号再放 known：中途被读到也只会更严
         except Exception as e:  # 文件坏了：保留上一份视图，别把所有人踢下线
             if not self.by_id:
@@ -556,7 +562,7 @@ def token_tenant(token: str, now: int | None = None, by_id: dict | None = None) 
         ts_str, _, tenant = payload.partition(".")
         if tenant:
             known = (ACCOUNTS.by_id if by_id is None else by_id).get(tenant)
-            if known is None:  # 账号删了
+            if known is None or tenant in ACCOUNTS.disabled:  # 账号删了 / 停用了（v1.8）
                 return None
             sess = known[1]
         elif PASSWORD:
@@ -732,7 +738,7 @@ def device_identity(token: str, now: int | None = None) -> tuple[str, str] | Non
             return None
         if tenant:
             known = ACCOUNTS.by_id.get(tenant)
-            if known is None:  # 账号删了
+            if known is None or tenant in ACCOUNTS.disabled:  # 账号删了 / 停用了（v1.8）
                 return None
             sess = known[1]
         elif PASSWORD:
@@ -821,6 +827,8 @@ def check_login(username: str, password: str) -> tuple[str, str] | None:
         _hash(password, b"0" * 16)
         return None
     if not hmac.compare_digest(_hash(password, bytes.fromhex(user["salt"])), user["hash"]):
+        return None
+    if user.get("disabled") is True:  # v1.8：停用的账号与口令错不可区分（哈希已经算过，调用方照样计入失败限次）
         return None
     return user["id"], user["sess"]
 
@@ -968,6 +976,14 @@ class Handler(BaseHTTPRequestHandler):
             self._team_view()
         elif self.path in ("/api/auth/tokens", "/api/auth/tokens/revoke"):
             self._tokens(revoke=self.path.endswith("/revoke"))
+        elif self.path == "/api/auth/team/accounts":
+            self._team_account_create()
+        elif self.path in ("/api/auth/team/accounts/disable", "/api/auth/team/accounts/enable"):
+            self._team_account_toggle(disable=self.path.endswith("/disable"))
+        elif self.path == "/api/auth/team/accounts/password":
+            self._team_account_password()
+        elif self.path == "/api/auth/password":
+            self._own_password()
         else:
             self._status_only(404)
 
@@ -1081,7 +1097,9 @@ class Handler(BaseHTTPRequestHandler):
         admin = self._team_admin_tenant(by_id)
         if admin is None:
             return
-        members = sorted(({"id": i, "name": n} for i, (n, _) in by_id.items() if i != admin), key=lambda m: m["name"])
+        off = ACCOUNTS.disabled
+        members = sorted(({"id": i, "name": n, "disabled": i in off} for i, (n, _) in by_id.items() if i != admin),
+                         key=lambda m: m["name"])
         member = viewed_member(_cookie_value(self.headers.get("Cookie"), VIEW_COOKIE_NAME), admin, by_id)
         self._json(200, {"ok": True, "members": members,
                          "viewing": {"id": member[0], "name": member[1]} if member else None})
@@ -1103,6 +1121,154 @@ class Handler(BaseHTTPRequestHandler):
         else:
             value = issue_view_cookie_value(admin, target, by_id[admin][1])
             self._status_only(204, self._set_cookie(value, VIEW_TTL, VIEW_COOKIE_NAME))
+
+    # ── v1.8：网页管账号 ────────────────────────────────────────
+    def _team_admin_body(self) -> tuple[dict, str, dict] | None:
+        """管理员端点的共同前奏：读体（400/413/415）、认管理员（401/403）。返回 (体, 管理员租户, 账号快照)。"""
+        body = self._read_json(require_type=True)
+        if body is None:
+            return None
+        by_id = ACCOUNTS.by_id
+        admin = self._team_admin_tenant(by_id)
+        return None if admin is None else (body, admin, by_id)
+
+    def _account_write(self, change) -> tuple:
+        """持账号文件的锁：读 → change(users) → 有改动才写 → 刷新内存视图。change 返回 (状态码, 载荷) 或 None（= 没改）。
+        文件读不出回 503 accounts_unavailable。"""
+        try:
+            with _locked(USERS_FILE):
+                users = load_users()
+                out = change(users)
+                if out is not None and out[0] < 300:
+                    save_users(users)
+            ACCOUNTS.refresh()
+        except Exception as e:  # noqa: BLE001
+            sys.stderr.write(f"[auth-stub] 改账号文件出错：{type(e).__name__}\n")
+            return 503, {"ok": False, "error": "accounts_unavailable"}
+        return out if out is not None else (204, None)
+
+    def _answer(self, code: int, payload: dict | None) -> None:
+        self._json(code, payload) if payload is not None else self._status_only(code)
+
+    @staticmethod
+    def _password_ok(value) -> bool:
+        return isinstance(value, str) and len(value) >= MIN_PASSWORD
+
+    def _team_account_create(self) -> None:
+        got = self._team_admin_body()
+        if got is None:
+            return
+        body = got[0]
+        name, pw = body.get("name"), body.get("password")
+        name = name.lower() if isinstance(name, str) else ""
+        if not NAME_RE.fullmatch(name):
+            self._json(422, {"ok": False, "error": "bad_name"})
+            return
+        if not self._password_ok(pw):
+            self._json(422, {"ok": False, "error": "weak_password"})
+            return
+        fresh: dict = {}
+        _set_password(fresh, pw)  # 哈希在锁外算：scrypt 不占着账号文件的锁
+
+        def change(users: dict):
+            if name in users:
+                return 409, {"ok": False, "error": "name_taken"}
+            if len(users) >= MAX_ACCOUNTS:
+                return 409, {"ok": False, "error": "too_many_accounts"}
+            taken = {u["id"] for u in users.values()}
+            tenant = "u_" + secrets.token_hex(8)
+            while tenant in taken:
+                tenant = "u_" + secrets.token_hex(8)
+            users[name] = {"id": tenant, **fresh}
+            return 201, {"ok": True, "user": {"id": tenant, "name": name}}
+        self._answer(*self._account_write(change))
+
+    def _team_account_toggle(self, disable: bool) -> None:
+        got = self._team_admin_body()
+        if got is None:
+            return
+        body, admin, _ = got
+        target = body.get("user")
+
+        def change(users: dict):
+            found = next((u for u in users.values() if u["id"] == target), None) if isinstance(target, str) else None
+            if found is None:
+                return 404, {"ok": False, "error": "no_such_member"}
+            if disable and target == admin:
+                return 409, {"ok": False, "error": "cannot_disable_self"}
+            if bool(found.get("disabled")) == disable:
+                return None  # 已经是这个状态：幂等，不写文件
+            if disable:
+                found["disabled"] = True
+            else:
+                del found["disabled"]
+            return 204, None
+        self._answer(*self._account_write(change))
+
+    def _team_account_password(self) -> None:
+        got = self._team_admin_body()
+        if got is None:
+            return
+        body, admin, _ = got
+        target, pw = body.get("user"), body.get("password")
+        if not isinstance(target, str) or target not in ACCOUNTS.by_id:
+            self._json(404, {"ok": False, "error": "no_such_member"})
+            return
+        if target == admin:
+            self._json(409, {"ok": False, "error": "use_own_password_change"})
+            return
+        if not self._password_ok(pw):
+            self._json(422, {"ok": False, "error": "weak_password"})
+            return
+        fresh: dict = {}
+        _set_password(fresh, pw)
+
+        def change(users: dict):
+            found = next((u for u in users.values() if u["id"] == target), None)
+            if found is None:
+                return 404, {"ok": False, "error": "no_such_member"}
+            found.update(fresh)
+            return 204, None
+        self._answer(*self._account_write(change))
+
+    def _own_password(self) -> None:
+        """POST /api/auth/password：自己改密码。只认会话 cookie；成功后会话盐换了，响应清掉 cookie，人重新登录。"""
+        body = self._read_json(require_type=True)
+        if body is None:
+            return
+        tenant = token_tenant(_cookie_value(self.headers.get("Cookie")), by_id=ACCOUNTS.by_id)
+        if tenant is None:
+            self._json(401, {"ok": False, "error": "not_logged_in"})
+            return
+        if not tenant:  # 共享口令身份没有账号
+            self._json(403, {"ok": False, "error": "no_account"})
+            return
+        ip = self._client_ip()
+        if LIMITER.blocked(ip):  # 先查限次再验密码
+            self._status_only(429, {"Retry-After": str(FAIL_WINDOW)})
+            return
+        old, new = body.get("old"), body.get("new")
+        fresh: dict = {}
+        if self._password_ok(new):
+            _set_password(fresh, new)
+
+        def change(users: dict):
+            me = next((u for u in users.values() if u["id"] == tenant), None)
+            if me is None:
+                return 401, {"ok": False, "error": "not_logged_in"}
+            if not isinstance(old, str) or not hmac.compare_digest(_hash(old, bytes.fromhex(me["salt"])), me["hash"]):
+                return 403, {"ok": False, "error": "wrong_password"}
+            if not fresh:
+                return 422, {"ok": False, "error": "weak_password"}
+            me.update(fresh)
+            return 204, None
+        code, payload = self._account_write(change)
+        if code == 403:
+            LIMITER.fail(ip)
+        if code == 204:
+            self._status_only(204, self._session_cookies("", 0))
+        else:
+            self._answer(code, payload)
 
     def _list_tokens(self) -> None:
         """GET /api/auth/tokens（v1.4）：自己名下的 hct2 令牌。只认会话 cookie；回的是 id、备注、范围、
@@ -1264,7 +1430,7 @@ def _cli(argv: list[str], pw: str) -> None:
     cmd, args = argv[0], argv[1:]
     if cmd == "users":
         for name, u in sorted(users.items()):
-            print(f"{name}\t{u['id']}")
+            print(f"{name}\t{u['id']}" + ("\tdisabled" if u.get("disabled") else ""))
         return
     if not args:
         sys.exit(f"用法：{cmd} <名字>")
@@ -1287,13 +1453,22 @@ def _cli(argv: list[str], pw: str) -> None:
         _set_password(users[name], pw)
         save_users(users)
         print(f"✅ 已改 {name} 的密码；它已登录的会话 {RELOAD_EVERY:g} 秒内失效")
+    elif cmd in ("disable", "enable"):
+        if name not in users:
+            sys.exit(f"❌ 没有 {name}")
+        if cmd == "disable":
+            users[name]["disabled"] = True
+        else:
+            users[name].pop("disabled", None)
+        save_users(users)
+        print(f"✅ 已{'停用' if cmd == 'disable' else '启用'} {name}；{RELOAD_EVERY:g} 秒内生效")
     elif cmd == "deluser":
         if users.pop(name, None) is None:
             sys.exit(f"❌ 没有 {name}")
         save_users(users)
         print(f"✅ 已删 {name}；数据留在 nexus-core 里没动，会话 {RELOAD_EVERY:g} 秒内失效")
     else:
-        sys.exit(f"❌ 不认识的命令 {cmd}（adduser / passwd / deluser / users / token / revoke / revoke-token / tokens）")
+        sys.exit(f"❌ 不认识的命令 {cmd}（adduser / passwd / deluser / disable / enable / users / token / revoke / revoke-token / tokens）")
 
 
 def main() -> None:

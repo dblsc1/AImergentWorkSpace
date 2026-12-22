@@ -28,16 +28,19 @@ class Backend:
     """令牌与权限用到的全部端点。calls 里每条 = (方法, 路径, 体, If-Match)。"""
 
     def __init__(self, page: Any, *, tokens_status: int = 200, account: dict | None = None, rules_direct: bool | None = False, put_status: int = 200,
-                 devices: list[str] | None = None, viewing: dict | None = None, device_put: tuple[int, str] | None = None, revoke_status: int = 204) -> None:
+                 devices: list[str] | None = None, viewing: dict | None = None, device_put: tuple[int, str] | None = None, revoke_status: int = 204,
+                 me_user: dict | None = None, password_status: int = 204) -> None:
         self.viewing, self.device_put, self.revoke_status = viewing, device_put, revoke_status
+        self.me_user, self.password_status = me_user or {"id": "u1", "name": "管理员"}, password_status
         self.tokens = [dict(t) for t in EXISTING]
         self.account = json.loads(json.dumps(ACCOUNT if account is None else account))
         self.rules_direct = rules_direct
         self.tokens_status, self.put_status = tokens_status, put_status
         self.calls: list[tuple[str, str, Any, str | None]] = []
         # 用正则不用 "tokens**"：playwright 1.49（CI）里词尾的 ** 不跨 "/"，tokens/revoke 落不进桩，打到静态服务器上是 501
-        page.route(re.compile(r".*/api/auth/me$"), lambda r: (self._log(r), self._reply(r, 200, {"ok": True, "user": {"id": "u1", "name": "管理员"}, **({"viewing": self.viewing} if self.viewing else {})}))[1])
+        page.route(re.compile(r".*/api/auth/me$"), lambda r: (self._log(r), self._reply(r, 200, {"ok": True, "user": self.me_user, **({"viewing": self.viewing} if self.viewing else {})}))[1])
         page.route(re.compile(r".*/api/auth/tokens(/revoke)?(\?.*)?$"), self.auth)
+        page.route(re.compile(r".*/api/auth/password$"), self.password)
         self.devices = ["laptop", "desktop"] if devices is None else devices
         self.device_docs: dict[str, Any] = {"laptop": {**DETECTOR_DOC}, "desktop": None}
         page.route("**/api/core/detector/devices", lambda r: (self._log(r), self._reply(r, 200, {"devices": [{"deviceId": d} for d in self.devices]}))[1])
@@ -73,6 +76,10 @@ class Backend:
             self._reply(route, self.revoke_status, None if self.revoke_status == 204 else {"ok": False})
         else:
             self._reply(route, 404, {})
+
+    def password(self, route: Any) -> None:
+        self._log(route)
+        self._reply(route, self.password_status, None if self.password_status == 204 else {"ok": False, "error": "wrong_password"})
 
     def settings(self, route: Any) -> None:
         body, method = self._log(route)
@@ -122,7 +129,7 @@ def test_settings_section_holds_four_separate_cards_after_the_three(browser, bas
         st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
         st.page.wait_for_selector('[data-card="detector"]:not([hidden])')
         assert st.page.locator(".hs-title").inner_text() == "设置"
-        assert st.page.locator(".hp-card h3").all_inner_texts() == ["用时", "逐任务用时", "窗口记录", "Agent 令牌", "AI 权限", "活动检测", "分类"]
+        assert st.page.locator(".hp-card h3").all_inner_texts() == ["用时", "逐任务用时", "窗口记录", "Agent 令牌", "AI 权限", "活动检测", "分类", "密码"]
         assert st.page.locator(".hs-card p").count() == 0 or all(not p.is_visible() for p in st.page.locator(".hs-card p").all())   # 没有说明段落：只有（藏着的）结果提示
         assert st.page.locator(".hs-scopes .hs-opt").all_inner_texts() == ["只上报", "只读", "读写"]
         assert st.page.locator(".hs-scopes input:checked").evaluate("e => e.value") == "write"   # 三十八·9：缺省读写
@@ -410,3 +417,47 @@ def test_a_revoke_answered_404_refreshes_the_list(browser, base) -> None:  # noq
         st.page.click(".hs-item .hs-danger")
         st.page.wait_for_function("() => document.querySelectorAll('.hs-item').length === 0")
         assert "没有这个令牌" in st.page.locator('[data-card="tokens"] .hs-msg').inner_text()
+
+
+def _fill_password(st: Any, old: str, new: str) -> None:
+    card = st.page.locator('[data-card="password"]')
+    card.locator('input[autocomplete="current-password"]').fill(old)
+    card.locator('input[autocomplete="new-password"]').fill(new)
+    card.locator("button:has-text('修改密码')").click()
+
+
+def test_password_card_posts_old_and_new_and_goes_to_the_login_page(browser, base) -> None:  # noqa: F811  三十八·10
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        backend = _open_settings(st)
+        st.page.wait_for_selector('[data-card="password"]:not([hidden])')
+        card = st.page.locator('[data-card="password"]')
+        assert card.locator("h3").inner_text() == "密码"
+        assert card.locator("input").evaluate_all("els => els.map(e => [e.type, e.autocomplete])") == [["password", "current-password"], ["password", "new-password"]]
+        st.page.route(re.compile(r".*/login/$"), lambda r: r.fulfill(status=200, content_type="text/html", body="login"))
+        _fill_password(st, "old-pass-123", "new-pass-456")
+        st.page.wait_for_url(re.compile(r".*/login/$"))
+        assert [c[2] for c in backend.posts("auth/password")] == [{"old": "old-pass-123", "new": "new-pass-456"}]
+
+
+def test_password_card_wrong_password_shows_one_line_and_clears_both_inputs(browser, base) -> None:  # noqa: F811  三十八·10
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        backend = _open_settings(st, password_status=403)
+        st.page.wait_for_selector('[data-card="password"]:not([hidden])')
+        _fill_password(st, "wrong-one-1", "new-pass-456")
+        st.page.wait_for_selector('[data-card="password"] .hs-msg:not([hidden])')
+        card = st.page.locator('[data-card="password"]')
+        assert card.locator(".hs-msg").inner_text() == "当前密码不对。"
+        assert card.locator("input").evaluate_all("els => els.map(e => e.value)") == ["", ""]
+        assert len(backend.posts("auth/password")) == 1
+        assert "new-pass-456" not in st.page.evaluate("() => JSON.stringify([localStorage, sessionStorage]) + document.body.innerHTML")
+
+
+def test_password_card_is_absent_while_viewing_and_for_the_shared_password_identity(browser, base) -> None:  # noqa: F811  三十八·10
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        _open_settings(st, viewing={"id": "u2", "name": "小王"})
+        st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
+        assert st.page.locator('[data-card="password"]').is_hidden()
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        _open_settings(st, me_user={"id": "u_local", "name": "local"})
+        st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
+        assert st.page.locator('[data-card="password"]').is_hidden()
