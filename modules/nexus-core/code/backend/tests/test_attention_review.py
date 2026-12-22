@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from test_attention import TERM, URL, _agent, _body, _db, _line, _seconds, _send
-from test_auto_track import API, DEV, _beat, _human, clock  # noqa: F401
+from test_auto_track import API, DEV, _beat, _human, clock, noon_clock  # noqa: F401
 from test_session_link import _start
 
 USER = "u_local"
@@ -62,7 +62,8 @@ def test_attention_follows_the_timeline_across_beats(client, clock):
     assert sum(i["kind"] == "attend" for i in _raw(a)) == 1
 
 
-def test_random_switching_keeps_the_invariant(client, clock):
+def test_random_switching_keeps_the_invariant(client, noon_clock):
+    clock = noon_clock  # 往回铺 10 分钟再和「今天看了多久」比：钉在本地中午，不在本地 0 点后 10 分钟内被日界切掉
     rng = random.Random(87)
     clock(-600)
     runs = [_run(client, label=name) for name in ("aaa", "bbb", "ccc")]

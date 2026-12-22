@@ -59,7 +59,8 @@ def test_bad_values_are_422_and_a_slightly_future_one_counts_as_now(client):
     _start(client, 422, startedAt="2026-12-22T10:00:00")              # 没有时区偏移
     _start(client, 422, startedAt="yesterday")
     _start(client, 422, startedAt=_at(seconds=400))                    # 超前 300 秒以上
-    _start(client, 422, startedAt=_at(hours=-25), heartbeat=True)      # 早于此刻 24 小时以上
+    _start(client, 422, startedAt=_at(days=-8), heartbeat=True)        # 带心跳的：早于此刻 7 天以上
+    _start(client, 422, startedAt=_at(hours=-25))                      # 不带心跳的：24 小时以上
     _start(client, 422, startedAt=_at(hours=-13))                      # 不发心跳的：早于遗忘超时（缺省 12 小时）也不收
     run = _start(client, startedAt=_at(seconds=120))                   # 容差内的超前：当此刻
     assert datetime.fromisoformat(run["startedAt"]) <= datetime.now(timezone.utc)
@@ -72,6 +73,15 @@ def test_a_heartbeat_run_may_start_up_to_a_day_back(client):
     assert run["startedAt"] == began
     assert client.post(f"{AGENTS}/{run['runId']}/heartbeat", json={}).status_code == 200
     assert "closing" not in _run(run["runId"])
+
+
+def test_a_heartbeat_run_may_start_six_days_back_but_not_eight(client):
+    began = _at(days=-6)
+    run = _start(client, startedAt=began, heartbeat=True)
+    assert run["startedAt"] == began
+    assert client.post(f"{AGENTS}/{run['runId']}/heartbeat", json={}).json()["applied"] is True
+    _start(client, 422, startedAt=_at(days=-8), heartbeat=True)
+    _start(client, 422, startedAt=_at(hours=-25))                      # 不带心跳的仍是 24 小时
 
 
 def test_a_local_offset_is_stored_as_utc_so_the_last_signal_never_moves_back(client):

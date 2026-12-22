@@ -37,7 +37,7 @@ from ..events.schemas import SPEC
 from ..planner import service as planner_service
 from ..planner.errors import InvalidInputError, NotFoundError, UnprocessableError
 from . import repo
-from .agent_liveness import AGENT_HEARTBEAT_SECONDS, mark_expired
+from .agent_liveness import AGENT_DECLARED_MAX_SECONDS, AGENT_HEARTBEAT_SECONDS, mark_expired
 from .agent_segments import segments_of
 from .agent_working import working_days
 
@@ -303,7 +303,7 @@ def start(
         if at > right_now + START_SKEW:
             raise UnprocessableError(f"startedAt 超前服务端时钟 300 秒以上：{started_at!r}")
         # 不发心跳的运行，遗忘超时从 startedAt 起算：填得比它还早，开出来就是一条已经超时的运行，不收
-        back = START_BACKDATE_MAX if heartbeat else min(START_BACKDATE_MAX, timedelta(hours=config.settings.agent_run_timeout_hours))
+        back = timedelta(seconds=AGENT_DECLARED_MAX_SECONDS) if heartbeat else min(START_BACKDATE_MAX, timedelta(hours=config.settings.agent_run_timeout_hours))
         if at < right_now - back:
             raise UnprocessableError(f"startedAt 早于此刻 {back.total_seconds() / 3600:g} 小时以上：{started_at!r}")
         if at < right_now:  # 超前但在容差内的当此刻

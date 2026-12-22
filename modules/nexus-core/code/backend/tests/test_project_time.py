@@ -6,6 +6,8 @@ from datetime import datetime, time, timedelta
 
 import pytest
 
+from test_agent_place_now import clock  # noqa: F401  (fixture)
+
 API = "/api/core"
 URL = f"{API}/views/project-time"
 
@@ -78,17 +80,12 @@ def test_span_over_seven_days_is_422_and_window_clips(client):
     assert datetime.fromisoformat(s["end"]) - datetime.fromisoformat(s["start"]) == timedelta(hours=1)
 
 
-def test_time_before_a_now_move_stays_under_the_old_target(client, monkeypatch):
+def test_time_before_a_now_move_stays_under_the_old_target(client, clock):
     """v2.48 只算以后：在跑的运行看 cuts，结束后看 segments；切点前算旧去向、切点后算新去向。"""
-    from app.modules.timer import service  # noqa: PLC0415
-
     zone = client.post(f"{API}/planner/zones", json={"name": "区"}).json()["id"]
     p, q = [client.post(f"{API}/planner/projects", json={"zoneId": zone, "name": n}).json()["id"] for n in ("P", "Q")]
     t = client.post(f"{API}/planner/tasks", json={"projectId": q, "name": "t"}).json()["id"]
-    real = service._now
-
-    def at(seconds):
-        monkeypatch.setattr(service, "_now", lambda: real() + timedelta(seconds=seconds))
+    at = clock  # 锚在本地中午，不随真实时刻跨日界
 
     run = client.post(f"{API}/agents/start", json={"agent": "garden", "tool": "x", "projectId": p}).json()["runId"]
     at(600)

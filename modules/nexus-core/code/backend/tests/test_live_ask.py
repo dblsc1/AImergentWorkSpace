@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from _onboarding_common import live_rec
 from _tier_common import API, BEARER, BLK, BR, TZ, db, day, upload
-from test_auto_track import DEV, B, world, clock  # noqa: F401 —— 都是 fixture
+from test_auto_track import DEV, B, world  # noqa: F401 —— world 是 fixture
+from test_auto_track import noon_clock as clock  # noqa: F401 —— 实时询问只看本地 0 点之后的停留，时钟钉在本地中午
 from test_caller_scope import READ, REPORT
 
 ASK, ANSWER = f"{API}/activity/live-ask", f"{API}/activity/live-ask/answer"

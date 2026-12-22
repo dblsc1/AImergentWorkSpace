@@ -453,3 +453,73 @@ def test_last_seen_never_moves_backward_nor_before_start():
         assert repo.get_agent_run("u_mono", "run_mono000002")["lastSeenAt"] == now.isoformat()
     finally:
         repo.delete_agent_run("u_mono", "run_mono000002")
+
+
+# ─────────────────────────────────────────── v2.65：服务端自己停机不算心跳静默
+
+
+@pytest.fixture()
+def restart_at(monkeypatch, shift_clock):
+    """服务端时钟拨到「真实此刻 + delta」，并把「本进程启动时刻」也拨到那一刻（= 那一刻刚重启）。"""
+    from app.modules.timer import agent_liveness, service  # noqa: PLC0415
+
+    def restart(**delta):
+        shift_clock(**delta)
+        monkeypatch.setattr(agent_liveness, "BACKEND_STARTED_AT", service._now())
+
+    return restart
+
+
+def test_restart_gives_every_heartbeat_run_one_full_window(client, shift_clock, restart_at):
+    run = _start(client, phase="working", heartbeat=True)
+    restart_at(hours=10)                     # 服务端停了 10 小时，刚回来
+    shift_clock(hours=10, minutes=29)        # 启动后不到一个窗口
+    assert _beat(client, run["runId"])["applied"] is True        # 不是失联：同一条运行收下了信号
+    assert "closing" not in _doc(run["runId"]) and _events() == []
+    shift_clock(hours=10, minutes=29 + 25)   # 又一个 25 分钟：距上一个信号没超 30 分钟
+    assert _beat(client, run["runId"])["applied"] is True
+
+
+def test_no_signal_in_the_window_after_restart_is_lost_at_the_old_last_signal(client, shift_clock, restart_at):
+    run = _start(client, phase="working", heartbeat=True)
+    t0 = datetime.fromisoformat(run["startedAt"])
+    restart_at(hours=10)
+    shift_clock(hours=10, minutes=29)
+    assert _lane(client, run["runId"])["lost"] is False
+    shift_clock(hours=10, minutes=31)        # 整个窗口没有信号
+    assert _beat(client, run["runId"]) == {
+        "runId": run["runId"], "applied": False, "reason": "closed", "heartbeatSeconds": 900}
+    (event,) = _events()
+    assert event["data"]["outcome"] == "lost" and datetime.fromisoformat(event["time"]) == t0  # 结束 = 旧的最后一次信号
+
+
+def test_resent_queue_after_restart_lands_on_the_same_run(client, shift_clock, restart_at):
+    run = _start(client, phase="working", heartbeat=True)
+    t0 = datetime.fromisoformat(run["startedAt"])
+    restart_at(hours=10)
+    for minutes, phase in ((60, "idle"), (120, "working")):  # 按时间顺序补发停机期间的相位
+        at = (t0 + timedelta(minutes=minutes)).isoformat()
+        assert client.post(f"{AGENTS}/{run['runId']}/phase", json={"phase": phase, "at": at}).json()["applied"] is True
+    assert [p["phase"] for p in _doc(run["runId"])["phases"]] == ["working", "idle", "working"]
+    assert _db()["agent_runs"].count_documents({}) == 1
+
+
+def test_restart_does_not_touch_runs_without_heartbeat(client, shift_clock, restart_at):
+    run = _start(client, phase="working")
+    restart_at(hours=13)                     # 超过遗忘超时（缺省 12 小时）
+    at = (datetime.fromisoformat(run["startedAt"]) + timedelta(hours=1)).isoformat()
+    assert client.post(f"{AGENTS}/{run['runId']}/phase", json={"phase": "idle", "at": at}).json()["reason"] == "closed"
+    (event,) = _events()
+    assert event["data"]["outcome"] == "timeout"
+
+
+def test_restart_does_not_reopen_a_closed_run_or_lift_the_seven_day_cap(client, shift_clock, restart_at):
+    gone = _start(client, clientKey="k-gone", heartbeat=True)
+    shift_clock(minutes=40)
+    assert _beat(client, gone["runId"])["reason"] == "closed"     # 重启之前已失联关掉
+    restart_at(minutes=45)
+    assert _beat(client, gone["runId"])["reason"] == "closed"     # 重启后仍是 closed，不重开
+    old = _start(client, clientKey="k-old", heartbeat=True)
+    restart_at(days=8)
+    assert _beat(client, old["runId"])["reason"] == "closed"      # 7 天安全上限不变
+    assert {e["data"]["outcome"] for e in _events()} == {"lost", "timeout"}
