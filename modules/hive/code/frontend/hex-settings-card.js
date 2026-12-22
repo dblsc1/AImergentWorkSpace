@@ -99,7 +99,24 @@
   function hasOwnAccount(me) {
     return !!(me && me.user && !me.viewing && !(me.user.id === "u_local" && me.user.name === "local"));
   }
-  var S = { passwordWhy: passwordWhy, hasOwnAccount: hasOwnAccount, NEW_DEVICE_DEFAULTS: NEW_DEVICE_DEFAULTS, SCOPE_NAME: SCOPE_NAME, DEFAULTS: DEFAULTS, snippets: snippets, day: day, describe: describe, accountDoc: accountDoc, validate: validate, checkPattern: checkPattern, lines: lines, getPath: getPath, setPath: setPath, withPresence: withPresence, why: why };
+  // 私人文件夹（「三十八」11）：状态字与每行的按钮。viewing = 管理员正在看成员
+  var FOLDER_STATUS = { pending: "待批准", approved: "已批准", rejected: "已拒绝", withdrawn: "已撤回" };
+  function folderStatusWord(status) { return FOLDER_STATUS[status] || ""; }
+  /** 一行上的按钮：[{label, kind: "withdraw" | "approved" | "rejected"}] */
+  function folderButtons(status, viewing) {
+    if (!viewing) return status === "pending" || status === "approved" ? [{ label: "撤回", kind: "withdraw" }] : [];
+    if (status === "pending") return [{ label: "批准", kind: "approved" }, { label: "拒绝", kind: "rejected" }];
+    if (status === "approved") return [{ label: "取消批准", kind: "rejected" }];
+    if (status === "rejected") return [{ label: "批准", kind: "approved" }];
+    return [];
+  }
+  /** GET private-folders 的回答 → 清单体或 null（读不到 = 老后端，不出卡） */
+  function folderList(res) {
+    return res && res.ok && res.body && typeof res.body.allowed === "boolean" && Array.isArray(res.body.folders) ? res.body : null;
+  }
+  /** 这张卡出不出：自己看自己时 allowed 为假且清单为空不出；管理员看成员总是出 */
+  function folderCardShown(list, viewing) { return !!list && (viewing || list.allowed || list.folders.length > 0); }
+  var S = { folderStatusWord: folderStatusWord, folderButtons: folderButtons, folderList: folderList, folderCardShown: folderCardShown, passwordWhy: passwordWhy, hasOwnAccount: hasOwnAccount, NEW_DEVICE_DEFAULTS: NEW_DEVICE_DEFAULTS, SCOPE_NAME: SCOPE_NAME, DEFAULTS: DEFAULTS, snippets: snippets, day: day, describe: describe, accountDoc: accountDoc, validate: validate, checkPattern: checkPattern, lines: lines, getPath: getPath, setPath: setPath, withPresence: withPresence, why: why };
   if (typeof module !== "undefined" && module.exports) { module.exports = S; return; }
   window.HexSettingsCard = S;
 
@@ -443,7 +460,54 @@
       });
     }
 
-    root.appendChild(tier);   // 卡的顺序：令牌、AI 权限、活动检测、分类、密码
+    root.appendChild(tier);   // 卡的顺序：令牌、AI 权限、活动检测、分类、私人文件夹、密码
+
+    // ── 私人文件夹（路径来自员工的电脑：只 textContent，不进 title / href / class / id；id 只进请求体） ──
+    var pf = el("section", "hp-card hs-card"); pf.dataset.card = "private-folders"; pf.hidden = true;
+    pf.appendChild(el("h3", "", "私人文件夹"));
+    var pfSwitchBox = el("div"), pfNotice = el("p", "hs-msg", "管理员没有开放私人文件夹"), pfList = el("ul", "hs-folders"), pfMsg = msgLine(pf);
+    var pfAllowed = option(pfSwitchBox, "checkbox", "允许私人文件夹");
+    pf.appendChild(pfSwitchBox); pf.appendChild(pfNotice); pf.appendChild(pfList); pf.appendChild(pfMsg);
+    root.appendChild(pf);
+    var pfBody = null, pfViewing = false, pfBusy = false;
+    function pfPaint() {
+      pf.hidden = !folderCardShown(pfBody, pfViewing);
+      if (pf.hidden) return;
+      pfSwitchBox.hidden = !pfViewing; if (!pfBusy) pfAllowed.checked = pfBody.allowed;   // 在途时留着人点的样子，读回来再以服务端为准
+      pfAllowed.disabled = pfBusy;
+      pfNotice.hidden = pfBody.allowed;
+      pfList.textContent = "";
+      pfBody.folders.forEach(function (f) {
+        var li = el("li", "hs-item");
+        li.appendChild(el("span", "hs-folder-path", String(f.path)));
+        li.appendChild(el("span", "hs-label", folderStatusWord(f.status)));
+        folderButtons(f.status, pfViewing).forEach(function (b) {
+          var btn = el("button", "hs-btn", b.label); btn.type = "button"; btn.disabled = pfBusy;
+          btn.addEventListener("click", function () {
+            if (b.kind === "withdraw") pfSend("/withdraw", "POST", { id: f.id });
+            else pfSend("/decision", "POST", { id: f.id, decision: b.kind });
+          });
+          li.appendChild(btn);
+        });
+        pfList.appendChild(li);
+      });
+    }
+    function loadFolders() {
+      return request(CORE + "agents/private-folders", "GET").then(function (r) {
+        if (dead) return;
+        pfBody = folderList(r); pfPaint();
+      });
+    }
+    function pfSend(suffix, method, body) {
+      if (pfBusy) return;
+      pfBusy = true; pfPaint(); say(pfMsg, "");
+      request(CORE + "agents/private-folders" + suffix, method, body).then(function (r) {
+        pfBusy = false;
+        var failed = !r.ok ? (r.body && typeof r.body.detail === "string" ? r.body.detail : "HTTP " + r.status) : "";
+        return loadFolders().then(function () { if (failed) say(pfMsg, failed, true); });
+      });
+    }
+    pfAllowed.addEventListener("change", function () { pfSend("/allowed", "PUT", { allowed: pfAllowed.checked }); });
 
     // ── 密码（自己改；密码不存任何地方，每次尝试后清空） ──
     var pw = el("section", "hp-card hs-card"); pw.dataset.card = "password"; pw.hidden = true;
@@ -473,7 +537,9 @@
         request(AUTH + "me", "GET").then(function (r) {
           if (dead) return;
           // 管理员在看成员时令牌接口按管理员自己的会话答：只藏「Agent 令牌」、不请求它；me 读不到或没有 viewing：照常
-          if (!(r.ok && r.body && r.body.viewing)) loadTokens();
+          pfViewing = !!(r.ok && r.body && r.body.viewing);
+          if (!pfViewing) loadTokens();
+          loadFolders();
           pw.hidden = !(r.ok && hasOwnAccount(r.body));
           loadAccount(); loadRules(); loadDevices();
         });

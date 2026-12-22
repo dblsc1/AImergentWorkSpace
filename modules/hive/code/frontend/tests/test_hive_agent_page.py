@@ -270,19 +270,14 @@ def _sub_with_private(browser, base, status: int, body: Any) -> tuple[str, list[
         return st.page.locator("#agPage .ag-sub").inner_text(), st.private_urls
 
 
-def test_private_tokens_are_appended_to_the_header_when_declared_with_usage(browser, base) -> None:  # noqa: F811  三十七·6
-    sub, urls = _sub_with_private(browser, base, 200, {"declared": True, "tokens": {"input": 250000, "cachedInput": 0, "output": 50000, "reasoningOutput": 0}, "days": []})
+def test_private_tokens_are_appended_to_the_header_when_input_plus_output_is_positive(browser, base) -> None:  # noqa: F811  三十七·6
+    sub, urls = _sub_with_private(browser, base, 200, {"tokens": {"input": 250000, "cachedInput": 0, "output": 50000, "reasoningOutput": 0}, "days": []})
     assert sub == _BASE_SUB + "，私人 token 300k", sub
     assert urls and re.search(r"\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d$", urls[0]), urls
 
 
-def test_declared_without_usage_shows_private_token_zero(browser, base) -> None:  # noqa: F811  三十七·6
-    sub, _ = _sub_with_private(browser, base, 200, {"declared": True, "tokens": {"input": 0, "cachedInput": 0, "output": 0, "reasoningOutput": 0}, "days": []})
-    assert sub == _BASE_SUB + "，私人 token 0", sub
-
-
-def test_not_declared_and_zero_shows_nothing(browser, base) -> None:  # noqa: F811  三十七·6
-    sub, _ = _sub_with_private(browser, base, 200, {"declared": False, "tokens": {"input": 0, "cachedInput": 0, "output": 0, "reasoningOutput": 0}, "days": []})
+def test_private_usage_of_zero_shows_nothing(browser, base) -> None:  # noqa: F811  三十七·6
+    sub, _ = _sub_with_private(browser, base, 200, {"tokens": {"input": 0, "cachedInput": 4, "output": 0, "reasoningOutput": 2}, "days": []})
     assert sub == _BASE_SUB, sub
 
 

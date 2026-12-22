@@ -118,16 +118,15 @@ assert.strictEqual(A.summary(A.groupRuns(tk), tk).tokens, 1200);
 assert.strictEqual(A.subtitle(A.windowOf("day", 3, now), { sec: 3900, peak: 0, working: 0, tokens: 1200 }), "agent 今天工作了 1 小时 5 分钟，并行峰值 0，现在有 0 个正在工作，token 1.2k");
 assert.ok(A.mixedSubtitle(0, { sec: 0, peak: 0, working: 0, tokens: 2500000 }).endsWith("现在有 0 个正在工作 · token 2.50M"));
 assert.deepStrictEqual(A.historyOf(A.groupRuns(tk)[0], now).map((x) => [x.runId, x.tokens && x.tokens.input, x.model]), [["u2", null, null], ["u1", 1000, "gpt-x"]]);
-// 私人 token（「三十七」6）：申报了或有用量才多一段；读不到 / 形状不对 / 没申报且是 0 = 句子逐字不变
+// 私人 token（「三十七」6）：输入 + 输出 > 0 才多一段；是 0 / 读不到 / 形状不对 = 句子逐字不变
 const day = A.windowOf("day", 3, now);
-assert.deepStrictEqual(A.privateOf({ declared: true, tokens: { input: 250000, cachedInput: 9, output: 50000, reasoningOutput: 0 }, days: [] }), { tokens: 300000 });
-assert.deepStrictEqual(A.privateOf({ declared: true, tokens: { input: 0, cachedInput: 0, output: 0, reasoningOutput: 0 } }), { tokens: 0 });
-assert.deepStrictEqual(A.privateOf({ declared: false, tokens: { input: 5, cachedInput: 0, output: 0, reasoningOutput: 0 } }), { tokens: 5 });
-assert.strictEqual(A.privateOf({ declared: false, tokens: { input: 0, cachedInput: 0, output: 0, reasoningOutput: 0 } }), null);
+assert.deepStrictEqual(A.privateOf({ tokens: { input: 250000, cachedInput: 9, output: 50000, reasoningOutput: 0 }, days: [] }), { tokens: 300000 });
+assert.deepStrictEqual(A.privateOf({ tokens: { input: 5, cachedInput: 0, output: 0, reasoningOutput: 0 } }), { tokens: 5 });
+assert.strictEqual(A.privateOf({ tokens: { input: 0, cachedInput: 7, output: 0, reasoningOutput: 3 } }), null);
 assert.strictEqual(A.privateOf(null), null); assert.strictEqual(A.privateOf({ total: 0, items: [] }), null);
 const base = A.subtitle(day, { sec: 3900, peak: 0, working: 0, tokens: 1200 });
 assert.strictEqual(A.subtitle(day, { sec: 3900, peak: 0, working: 0, tokens: 1200, priv: { tokens: 300000 } }), base + "，私人 token 300k");
-assert.strictEqual(A.subtitle(day, { sec: 3900, peak: 0, working: 0, priv: { tokens: 0 } }), A.subtitle(day, { sec: 3900, peak: 0, working: 0 }) + "，私人 token 0");
+assert.strictEqual(A.subtitle(day, { sec: 3900, peak: 0, working: 0, priv: null }), A.subtitle(day, { sec: 3900, peak: 0, working: 0 }));
 assert.strictEqual(A.subtitle(day, { sec: 3900, peak: 0, working: 0, tokens: 1200, priv: null }), base);
 assert.ok(A.mixedSubtitle(0, { sec: 0, peak: 0, working: 0, tokens: 2500000, priv: { tokens: 300000 } }).endsWith("现在有 0 个正在工作 · token 2.50M · 私人 token 300k"));
 assert.ok(A.mixedSubtitle(0, { sec: 0, peak: 0, working: 0, priv: { tokens: 0 } }).endsWith("现在有 0 个正在工作 · 私人 token 0"));

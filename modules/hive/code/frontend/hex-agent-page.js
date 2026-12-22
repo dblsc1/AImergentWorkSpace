@@ -123,14 +123,14 @@
   }
   function fmtHm(sec) { var m = Math.round(Math.max(0, sec) / 60); return Math.floor(m / 60) + " 小时 " + m % 60 + " 分钟"; }
   function tokensTail(s, sep) { return s.tokens ? sep + "token " + fmtTokens(s.tokens) : ""; }   // 没有运行报过用量就不出现
-  // 私人 token（「三十七」6）：私人文件夹只报按天的合计与有没有申报（agents/private-usage，暂定名）；读不到 / 没申报且是 0 = 不出现
+  // 私人 token（「三十七」6）：区间合计的 输入 + 输出（agents/private-usage）；是 0 或读不到 = 不出现
   var PRIVATE_USAGE = "agents/private-usage";
   function localDay(t) { var d = new Date(t); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
   function privateUsageUrl(win) { return PRIVATE_USAGE + "?from=" + localDay(win.from) + "&to=" + localDay(win.to - 1); }
   function privateOf(res) {
-    if (!res || typeof res.declared !== "boolean" || !res.tokens) return null;
+    if (!res || !res.tokens) return null;
     var n = (res.tokens.input || 0) + (res.tokens.output || 0);
-    return res.declared || n > 0 ? { tokens: n } : null;
+    return n > 0 ? { tokens: n } : null;
   }
   function privateTail(s, sep) { return s.priv ? sep + "私人 token " + fmtTokens(s.priv.tokens) : ""; }
   function subtitle(win, s) { return "agent " + win.label + "工作了 " + fmtHm(s.sec) + "，并行峰值 " + s.peak + "，现在有 " + s.working + " 个正在工作" + tokensTail(s, "，") + privateTail(s, "，"); }
