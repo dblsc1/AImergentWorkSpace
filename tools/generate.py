@@ -494,6 +494,8 @@ def _nginx(routes: list[dict], statics: list[dict], gate: bool, sources: list[st
             "        proxy_set_header X-Nexus-Scope \"\";",
             "        proxy_set_header X-Nexus-Anonymous \"\";",
             "        proxy_set_header X-Nexus-Same-Host \"\";",
+            # 生成的组装只有一个端口、不发端口头（gateway.v1 第十三节）；客户端自带的清掉，认证服务才不会被它骗去走管理端口那套。
+            "        proxy_set_header X-Nexus-Port \"\";",
             "    }",
             f"    location @to_login {{ return 302 {_b('/login/')}; }}",
             "",
@@ -511,6 +513,8 @@ def _nginx(routes: list[dict], statics: list[dict], gate: bool, sources: list[st
             "        proxy_set_header X-Nexus-Scope \"\";",
             "        proxy_set_header X-Nexus-Anonymous \"\";",
             "        proxy_set_header X-Nexus-Same-Host \"\";",
+            # 生成的组装只有一个端口、不发端口头（gateway.v1 第十三节）；客户端自带的清掉，认证服务才不会被它骗去走管理端口那套。
+            "        proxy_set_header X-Nexus-Port \"\";",
             "    }",
         ]
     for st in statics:

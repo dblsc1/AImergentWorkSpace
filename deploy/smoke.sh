@@ -7,6 +7,8 @@
 #           MCP（/api/mcp/）经网关列得出工具；聊天后端（/api/agent/）按开 / 关核对（见下）
 #
 # 用法：deploy/smoke.sh <口令> [基址，缺省 http://127.0.0.1:8800]
+# HONEYCOMB_SMOKE_ADMIN_BASE：管理端口的基址（如 http://127.0.0.1:8831，gateway.v1 第十三节）。设了才核对两个端口的分工；
+#                       缺省不设 = 跳过（install.sh 生成的那份只有一个端口）。
 # HONEYCOMB_SMOKE_AGENT：缺省 0 = 内置聊天关（v0.4 起的缺省安装）：/api/agent/* 回 502、页面据此藏起聊天；
 #                       1 = 聊天开（COMPOSE_PROFILES=agent + AGENT_UPSTREAM=agent:8030）：health 经网关、configured=false。
 # 整站挂子路径时先 export HONEYCOMB_BASE_PATH=/Cockpit/（与 .env 一致），基址不带前缀。
@@ -53,6 +55,24 @@ page() {  # 前缀 页面文件：页面 + 它引用的每个资源都得 200
 }
 page "${bp}hive/" modules/hive/code/frontend/index.html
 page "${bp}ring/" modules/ring/code/frontend/project-task-contribution-ring.html
+# 两个端口（gateway.v1 第十三节）：员工端口上没有管理页；管理端口只有管理页、登录与蜂巢 / 核心接口
+if [ -n "${HONEYCOMB_SMOKE_ADMIN_BASE:-}" ]; then
+  ab=$HONEYCOMB_SMOKE_ADMIN_BASE
+  for p in admin/ admin team/ team; do
+    check 404 "$(code -b "$jar" "$base$bp$p")" "员工端口 $bp$p 404"
+  done
+  check 404 "$(code -b "$jar" -H 'X-Nexus-Port: admin' "$base${bp}admin/")" "员工端口上自带 X-Nexus-Port: admin 也进不了 admin/"
+  check "${bp}admin/"  "$(location "$ab$bp")"        "管理端口 $bp 跳管理页"
+  check "${bp}login/"  "$(location "$ab${bp}admin/")" "管理端口未登录 admin/ 跳本端口的登录页"
+  check "${bp}admin/"  "$(location "$ab${bp}team/")"  "管理端口 team/ 跳管理页"
+  check "${bp}admin/"  "$(location "$ab${bp}team")"   "管理端口 team 跳管理页"
+  check 200 "$(code "$ab${bp}login/")"                "管理端口登录页"
+  for p in api/mcp/ ring/ api/agent/health timer assistant/ auto/ index.html nothing-here; do
+    check 404 "$(code "$ab$bp$p")" "管理端口 $bp$p 404"
+  done
+  check "${bp}login/"  "$(location "$ab${bp}hive/")"  "管理端口未登录 hive/ 跳登录页"
+  check "${bp}login/"  "$(location "$ab${bp}api/core/health")" "管理端口未登录 api/core/ 跳登录页"
+fi
 # 退役的两页：任何路径都 302 到蜂巢页
 for old in assistant/ auto/ assistant/index.html auto/auto.html; do
   check 302 "$(code -b "$jar" "$base${bp}$old")" "${bp}$old 跳到蜂巢页"

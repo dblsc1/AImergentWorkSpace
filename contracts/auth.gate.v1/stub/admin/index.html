@@ -143,11 +143,6 @@
     accounts.hidden = false;
     drawRows(team);
     buttons.textContent = "";
-    var mine = document.createElement("button");
-    mine.textContent = "我的蜂巢";
-    mine.className = team.viewing ? "" : "on";
-    mine.onclick = function () { switchTo(null); };
-    buttons.appendChild(mine);
     team.members.forEach(function (m) {
       var b = document.createElement("button");
       b.textContent = m.name;
@@ -155,25 +150,30 @@
       b.onclick = function () { switchTo(m.id); };
       buttons.appendChild(b);
     });
+    var stop = document.createElement("button");
+    stop.textContent = "不看了";
+    stop.onclick = function () { switchTo(null); };
+    buttons.appendChild(stop);
   }
 
-  function reloadFrame() {
-    frame.hidden = false;
-    frame.src = "../hive/?_=" + Date.now();
+  // 没在看谁时不显示 iframe（管理端口上管理员自己没有蜂巢）。
+  function showFrame(team) {
+    frame.hidden = !team.viewing;
+    frame.src = team.viewing ? "../hive/?_=" + Date.now() : "about:blank";
   }
 
   function switchTo(id) {
     fetch("../api/auth/team/view", {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user: id })
+      body: JSON.stringify(id === null ? {} : { user: id })
     }).then(function () { return load(); }).then(function (team) {
-      if (team) { draw(team); reloadFrame(); }
+      if (team) { draw(team); showFrame(team); }
     });
   }
 
   load().then(function (team) {
-    if (team) { draw(team); reloadFrame(); }
+    if (team) { draw(team); showFrame(team); }
   });
 })();
 </script>

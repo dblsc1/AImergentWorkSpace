@@ -80,6 +80,7 @@ def test_retired_pages_redirect_to_hive_in_generated_and_hand_written(out):
     """待批准、自动记录两页退役：任何路径 302 到蜂巢页；没有页签、没有挂目录（gateway.v1 第十二节）。"""
     _, _, nginx = out
     hand = _render((install.ROOT / "deploy" / "nginx" / "templates" / "default.conf.template").read_text(encoding="utf-8"))
+    hand = hand.replace("if ($honeycomb_port = admin) { return 404; } ", "")   # 手写那份在管理端口上先回 404（gateway.v1 第十三节）；生成的单端口那份没有
     for text in (nginx, hand):
         for prefix in ("/assistant/", "/auto/"):
             assert f"location {prefix} {{ return 302 /hive/; }}" in text
@@ -229,6 +230,16 @@ def test_every_proxy_location_sets_tenant_scope_and_anonymous_headers(out, tmp_p
         assert "Upgrade" not in tpl and "upgrade" not in tpl.replace("Upgrade-Insecure", "")
 
 
+def test_generated_assembly_is_single_port_and_never_sends_the_port_header(out):
+    """gateway.v1 第十三节：生成的组装只有 80、不发 X-Nexus-Port，只把客户端自带的清掉（认证服务看到的永远是没有这个头）。"""
+    _, compose, nginx = out
+    gen = _render(nginx)
+    assert "listen 81" not in gen and "$honeycomb_port" not in gen and "admin/" not in gen
+    for head in ("= /__auth_verify", "/api/auth/"):
+        assert 'proxy_set_header X-Nexus-Port "";' in _location(nginx, head), head
+    assert len(compose["services"]["web"]["ports"]) == 1
+
+
 def test_auth_upstream_and_extra_routes_are_replaceable(out):
     _, compose, nginx = out
     web = compose["services"]["web"]
@@ -373,7 +384,8 @@ def test_empty_agent_upstream_never_reaches_dns_but_keeps_the_gate():
     assert 'set $honeycomb_agent "";' in block
     assert 'if ($honeycomb_agent = "") { set $honeycomb_agent "127.0.0.1:1"; }' in block
     assert block.index("gate.inc") < block.index("proxy_pass")
-    assert not [l for l in block.splitlines() if l.strip().startswith("return") or "{ return" in l]
+    # 管理端口的 404（第十三节）按端口判、不看登录，本来就在门之前；除它以外不许有 return
+    assert not [l for l in block.splitlines() if (l.strip().startswith("return") or "{ return" in l) and "$honeycomb_port" not in l]
     for f in ("deploy/docker-compose.yml", "release/docker-compose.yml"):
         c = yaml.safe_load((install.ROOT / f).read_text(encoding="utf-8"))
         assert c["services"]["web"]["environment"]["AGENT_UPSTREAM"] == "${AGENT_UPSTREAM:-}", f

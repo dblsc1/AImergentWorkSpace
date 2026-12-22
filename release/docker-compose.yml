@@ -72,8 +72,11 @@ services:
       # 匿名上报（auth.gate v1.4）：单人模式下不带任何凭据的请求可以上报代理运行（只能往泳道里加记录，
       # 读不到任何东西）。缺省开；端口对外开放时在 .env 里设 false。
       AUTH_ANONYMOUS_REPORT: ${AUTH_ANONYMOUS_REPORT:-true}
-      # 团队管理员（auth.gate v1.6 / v1.7）：逗号分隔的账号名，能在 <站点>team/ 只读地看别的账号，并能替成员改「设置」里的三处。缺省空 = 关。
+      # 团队管理员（auth.gate v1.6 / v1.7）：逗号分隔的账号名，能在管理端口的 <站点>admin/ 只读地看别的账号，并能替成员改「设置」里的三处。缺省空 = 关。
       AUTH_TEAM_ADMINS: ${AUTH_TEAM_ADMINS:-}
+      # 登错端口时的回答里带端口号用（gateway.v1 第十三节）：与网关映射同一个值。
+      AUTH_EMPLOYEE_BIND: ${HONEYCOMB_BIND:-127.0.0.1:8800}
+      AUTH_ADMIN_BIND: ${HONEYCOMB_ADMIN_BIND:-127.0.0.1:8831}
       AUTH_BASE_PATH: ${HONEYCOMB_BASE_PATH:-/}
 
   mcp:
@@ -133,6 +136,7 @@ services:
         required: false
     ports:
       - "${HONEYCOMB_BIND:-127.0.0.1:8800}:80"
+      - "${HONEYCOMB_ADMIN_BIND:-127.0.0.1:8831}:81"
     environment:
       AUTH_UPSTREAM: ${AUTH_UPSTREAM:-auth:8010}
       AGENT_UPSTREAM: ${AGENT_UPSTREAM:-}

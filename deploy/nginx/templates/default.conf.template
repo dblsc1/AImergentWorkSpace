@@ -16,8 +16,17 @@ map "$request_method:$http_authorization:$uri" $honeycomb_anon_key {
 }
 limit_req_zone $honeycomb_anon_key zone=honeycomb_anon:1m rate=120r/m;
 
+# 两个入口（gateway.v1 第十三节）：这个请求在哪一边，只由**接受连接的那个监听**定（$server_port 是本机监听端口，
+# 不是 Host 头，客户端改不了）：容器内 81 = 管理端口，80 = 员工端口。写进内部头 X-Nexus-Port，随认证 verify 子请求、
+# api/auth/ 与各上游转发，客户端自带的同名头一律被覆盖。
+map $server_port $honeycomb_port {
+    81 admin;
+    default employee;
+}
+
 server {
     listen 80;
+    listen 81;
     server_name _;
     charset utf-8;
 
@@ -56,7 +65,11 @@ server {
 
     # 根路径跳主界面（任务蜂巢）。未登录的话 /hive/ 自己会再跳 /login/，
     # 登录页登录成功后默认回 /，于是又落到这里 —— 一圈下来正好进蜂巢。
-    location = ${HONEYCOMB_BASE_PATH} { return 302 ${HONEYCOMB_BASE_PATH}hive/; }
+    # 管理端口的站点根跳管理页。
+    location = ${HONEYCOMB_BASE_PATH} {
+        if ($honeycomb_port = admin) { return 302 ${HONEYCOMB_BASE_PATH}admin/; }
+        return 302 ${HONEYCOMB_BASE_PATH}hive/;
+    }
 
     # ── 登录门（gateway.v1 冻结：/__auth_verify 与 @to_login 这两个名字）──
     #
@@ -71,6 +84,7 @@ server {
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header X-Nexus-Tenant "";
+        proxy_set_header X-Nexus-Port $honeycomb_port;
         proxy_set_header X-Original-URI $request_uri;
         # 子请求自己的方法永远是 GET；认证服务按原始请求的方法判范围（auth.gate v1.4）。
         proxy_set_header X-Original-Method $request_method;
@@ -93,6 +107,7 @@ server {
         proxy_redirect http://${AUTH_UPSTREAM}/api/auth/ ${HONEYCOMB_BASE_PATH}api/auth/;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Nexus-Port $honeycomb_port;
         proxy_set_header X-Nexus-Tenant "";
         proxy_set_header X-Nexus-Scope "";
         proxy_set_header X-Nexus-Anonymous "";
@@ -130,6 +145,7 @@ server {
         proxy_redirect http://nexus-core:8000/api/core/views/current ${HONEYCOMB_BASE_PATH}__cockpit/current;
         proxy_set_header Host $host;
         proxy_set_header X-Nexus-Tenant $honeycomb_tenant;
+        proxy_set_header X-Nexus-Port $honeycomb_port;
         auth_request_set $honeycomb_scope $upstream_http_x_nexus_scope;
         auth_request_set $honeycomb_anonymous $upstream_http_x_nexus_anonymous;
         proxy_set_header X-Nexus-Scope $honeycomb_scope;
@@ -153,6 +169,7 @@ server {
         proxy_pass http://$honeycomb_core;
         proxy_redirect http://nexus-core:8000/api/core/ ${HONEYCOMB_BASE_PATH}api/core/;
         proxy_set_header Host $host;
+        proxy_set_header X-Nexus-Port $honeycomb_port;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_read_timeout 30s;
     }
@@ -165,12 +182,14 @@ server {
     # 关掉，网关照常起，这两条回 502。
     # 关缓冲：聊天是 SSE，MCP 的 Streamable HTTP 也可能回 SSE。
     location ${HONEYCOMB_BASE_PATH}api/mcp/ {
+        if ($honeycomb_port = admin) { return 404; }
         include /etc/nginx/honeycomb/gate.inc;
         set $honeycomb_mcp "mcp:8020";
         rewrite (?s)^\Q${HONEYCOMB_BASE_PATH}api/mcp/\E(.*)$ /api/mcp/$1 break;
         proxy_pass http://$honeycomb_mcp;
         proxy_redirect http://mcp:8020/api/mcp/ ${HONEYCOMB_BASE_PATH}api/mcp/;
         proxy_set_header Host $host;
+        proxy_set_header X-Nexus-Port $honeycomb_port;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header Cookie "";
         proxy_set_header Authorization "";
@@ -180,6 +199,7 @@ server {
         proxy_read_timeout 60s;
     }
     location ${HONEYCOMB_BASE_PATH}api/agent/ {
+        if ($honeycomb_port = admin) { return 404; }
         include /etc/nginx/honeycomb/gate.inc;
         set $honeycomb_agent "${AGENT_UPSTREAM}";
         # v0.4：AGENT_UPSTREAM 缺省为空 = 内置聊天没开。空值不能交给 DNS（Docker DNS 会把不认识的名字转给宿主的解析器，
@@ -190,6 +210,7 @@ server {
         proxy_pass http://$honeycomb_agent;
         proxy_redirect http://${AGENT_UPSTREAM}/api/agent/ ${HONEYCOMB_BASE_PATH}api/agent/;
         proxy_set_header Host $host;
+        proxy_set_header X-Nexus-Port $honeycomb_port;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header Cookie "";
         proxy_set_header Authorization "";
@@ -201,8 +222,8 @@ server {
     }
 
     # 计时页并入蜂巢页（hive.stage.v1）：旧地址临时跳转（302，以后可能改）。
-    location = ${HONEYCOMB_BASE_PATH}timer { return 302 ${HONEYCOMB_BASE_PATH}hive/; }
-    location = ${HONEYCOMB_BASE_PATH}timer/ { return 302 ${HONEYCOMB_BASE_PATH}hive/; }
+    location = ${HONEYCOMB_BASE_PATH}timer { if ($honeycomb_port = admin) { return 404; } return 302 ${HONEYCOMB_BASE_PATH}hive/; }
+    location = ${HONEYCOMB_BASE_PATH}timer/ { if ($honeycomb_port = admin) { return 404; } return 302 ${HONEYCOMB_BASE_PATH}hive/; }
 
     # 宠物素材（desktop.pet.v1「三」）：安装器下到卷 honeycomb_pets_data，蜂巢页从这里取 <种类>/pack.json 与 webm。
     # 不含用户数据，不设门（同 __cockpit/）；没有的种类 404，不回落到页面。
@@ -229,16 +250,32 @@ server {
         index index.html;
         try_files $uri $uri/ ${HONEYCOMB_BASE_PATH}hive/index.html;
     }
-    # 「团队」页（auth.gate v1.6）：管理员切到某个成员、只读地看他的蜂巢。过门，但不注入顶栏——页面自带一条顶栏，
-    # 下面用 iframe 装 ../hive/（同源，本网关没有发 X-Frame-Options / frame-ancestors，所以可以被同源页面装进去）。
-    location ${HONEYCOMB_BASE_PATH}team/ {
+    # 管理页（auth.gate v1.6，原「团队」页；gateway.v1 第十三节）：只在管理端口。管理员切到某个成员、只读地看他的蜂巢。
+    # 过门，但不注入顶栏——页面自带一条顶栏，下面用 iframe 装 ../hive/（同源，本网关没有发 X-Frame-Options / frame-ancestors，
+    # 所以可以被同源页面装进去）。员工端口一律 404（return 在 auth_request 之前跑，未登录也不露这个页面存在）。
+    location = ${HONEYCOMB_BASE_PATH}admin {
+        if ($honeycomb_port = employee) { return 404; }
+        return 302 ${HONEYCOMB_BASE_PATH}admin/;
+    }
+    location ${HONEYCOMB_BASE_PATH}admin/ {
+        if ($honeycomb_port = employee) { return 404; }
         include /etc/nginx/honeycomb/gate.inc;
-        alias /usr/share/nginx/html/team/;
+        alias /usr/share/nginx/html/admin/;
         index index.html;
-        try_files $uri $uri/ ${HONEYCOMB_BASE_PATH}team/index.html;
+        try_files $uri $uri/ ${HONEYCOMB_BASE_PATH}admin/index.html;
         add_header Cache-Control "no-cache";
     }
+    # 旧地址 team/：管理端口跳 admin/，员工端口 404。
+    location = ${HONEYCOMB_BASE_PATH}team {
+        if ($honeycomb_port = admin) { return 302 ${HONEYCOMB_BASE_PATH}admin/; }
+        return 404;
+    }
+    location ${HONEYCOMB_BASE_PATH}team/ {
+        if ($honeycomb_port = admin) { return 302 ${HONEYCOMB_BASE_PATH}admin/; }
+        return 404;
+    }
     location ${HONEYCOMB_BASE_PATH}ring/ {
+        if ($honeycomb_port = admin) { return 404; }
         include /etc/nginx/honeycomb/gate.inc;
         include /etc/nginx/honeycomb/inject.inc;
         alias /usr/share/nginx/html/ring/;
@@ -247,10 +284,15 @@ server {
     }
     # 「待批准」页与「自动记录」页已退役（hive.stage.v1「三十八」、gateway.v1 第十二节）：令牌与活动检测的权限搬进蜂巢页右上角的「设置」，
     # 待批准的东西在右上角「AI 决策」。这两个前缀下的任何路径都临时跳转（302）到蜂巢页，蜂巢页自己过门。
-    location = ${HONEYCOMB_BASE_PATH}assistant { return 302 ${HONEYCOMB_BASE_PATH}hive/; }
-    location ${HONEYCOMB_BASE_PATH}assistant/ { return 302 ${HONEYCOMB_BASE_PATH}hive/; }
-    location = ${HONEYCOMB_BASE_PATH}auto { return 302 ${HONEYCOMB_BASE_PATH}hive/; }
-    location ${HONEYCOMB_BASE_PATH}auto/ { return 302 ${HONEYCOMB_BASE_PATH}hive/; }
+    location = ${HONEYCOMB_BASE_PATH}assistant { if ($honeycomb_port = admin) { return 404; } return 302 ${HONEYCOMB_BASE_PATH}hive/; }
+    location ${HONEYCOMB_BASE_PATH}assistant/ { if ($honeycomb_port = admin) { return 404; } return 302 ${HONEYCOMB_BASE_PATH}hive/; }
+    location = ${HONEYCOMB_BASE_PATH}auto { if ($honeycomb_port = admin) { return 404; } return 302 ${HONEYCOMB_BASE_PATH}hive/; }
+    location ${HONEYCOMB_BASE_PATH}auto/ { if ($honeycomb_port = admin) { return 404; } return 302 ${HONEYCOMB_BASE_PATH}hive/; }
+
+    # 管理端口上上面没写的路径一律 404（含 nginx 自带的欢迎页）；员工端口这条空 location 与没有它一样，照旧按默认的静态目录回。（只管站点前缀之下；前缀之外网关本来就不对外。）
+    location ${HONEYCOMB_BASE_PATH} {
+        if ($honeycomb_port = admin) { return 404; }
+    }
 
     # 部署方的额外路由（HONEYCOMB_EXTRA_ROUTES_DIR 里的 *.conf.template，渲染后落在这里）。
     # 缺省是空目录。写法见 contracts/gateway.v1/contract.md。

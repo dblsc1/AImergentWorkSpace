@@ -10,7 +10,7 @@ COPY modules/nginx-docker/nginx /etc/nginx/honeycomb
 COPY --chmod=755 modules/nginx-docker/nginx/same-host.sh /docker-entrypoint.d/15-honeycomb-same-host.sh
 COPY modules/nginx-docker/static /usr/share/nginx/html/__cockpit
 COPY contracts/auth.gate.v1/stub/web /usr/share/nginx/html/login
-COPY contracts/auth.gate.v1/stub/team /usr/share/nginx/html/team
+COPY contracts/auth.gate.v1/stub/admin /usr/share/nginx/html/admin
 COPY modules/hive/code/frontend /usr/share/nginx/html/hive
 COPY modules/ring/code/frontend /usr/share/nginx/html/ring
 # 单测与测试工具不进镜像

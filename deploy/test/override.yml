@@ -23,8 +23,8 @@ services:
         class H(h.BaseHTTPRequestHandler):
             def do_GET(s):
                 g = lambda k: s.headers.get(k, "")
-                b = ("path=[%s] cookie=[%s] auth=[%s] tenant=[%s]\n" % (
-                    s.path, g("Cookie"), g("Authorization"), g("X-Nexus-Tenant"))).encode()
+                b = ("path=[%s] cookie=[%s] auth=[%s] tenant=[%s] port=[%s]\n" % (
+                    s.path, g("Cookie"), g("Authorization"), g("X-Nexus-Tenant"), g("X-Nexus-Port"))).encode()
                 s.send_response(200); s.send_header("Content-Length", str(len(b))); s.end_headers(); s.wfile.write(b)
         h.HTTPServer(("0.0.0.0", 8030), H).serve_forever()
   auth2:

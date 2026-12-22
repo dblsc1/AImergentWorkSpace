@@ -317,6 +317,7 @@ auth.gate v1.4 让设备令牌带范围（`report` / `read` / `write`），并�
 
 - 手写组装 `deploy/nginx/templates/default.conf.template` 与发布版网关镜像（直接用它）带两个监听；两份 compose（`deploy/`、`release/`）给网关多映射一个端口 `"${HONEYCOMB_ADMIN_BIND:-127.0.0.1:8831}:81"`。
 - compose 把 `HONEYCOMB_BIND`、`HONEYCOMB_ADMIN_BIND` 的值原样传给认证服务（`AUTH_EMPLOYEE_BIND`、`AUTH_ADMIN_BIND`），只用来在「登错了端口」的回答里给出端口号。
+- 生成的组装（`install.sh add`）只有一个端口、不发 `X-Nexus-Port`（只把客户端自带的清掉）、还没有 `admin/` 页：认证服务按 v1.8 单端口行为工作。
 - 第七节的子路径部署对两边同样生效。老的 compose（没有映射 `81`）配新网关：管理端口从外面连不上，员工端口照常。
 - **取代**：第十一节的页面路由 `team/`（改为本节的 `admin/`，且只在管理端口）。
 
