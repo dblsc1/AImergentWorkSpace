@@ -59,10 +59,35 @@ def test_bad_values_are_422_and_a_slightly_future_one_counts_as_now(client):
     _start(client, 422, startedAt="2026-12-22T10:00:00")              # 没有时区偏移
     _start(client, 422, startedAt="yesterday")
     _start(client, 422, startedAt=_at(seconds=400))                    # 超前 300 秒以上
-    _start(client, 422, startedAt=_at(hours=-25))                      # 早于此刻 24 小时以上
+    _start(client, 422, startedAt=_at(hours=-25), heartbeat=True)      # 早于此刻 24 小时以上
+    _start(client, 422, startedAt=_at(hours=-13))                      # 不发心跳的：早于遗忘超时（缺省 12 小时）也不收
     run = _start(client, startedAt=_at(seconds=120))                   # 容差内的超前：当此刻
     assert datetime.fromisoformat(run["startedAt"]) <= datetime.now(timezone.utc)
     assert _db()["agent_runs"].count_documents({}) == 1
+
+
+def test_a_heartbeat_run_may_start_up_to_a_day_back(client):
+    began = _at(hours=-13)
+    run = _start(client, startedAt=began, heartbeat=True)
+    assert run["startedAt"] == began
+    assert client.post(f"{AGENTS}/{run['runId']}/heartbeat", json={}).status_code == 200
+    assert "closing" not in _run(run["runId"])
+
+
+def test_a_local_offset_is_stored_as_utc_so_the_last_signal_never_moves_back(client):
+    """要害：lastSeenAt 的单调是比字符串（repo._seen_max）。原样存 ``+08:00`` 的写法，头一次心跳就会把
+    lastSeenAt 拉回开始时刻，运行随后按失联关掉。"""
+    local = timezone(timedelta(hours=8))
+    began = datetime.now(local) - timedelta(minutes=40)
+    run = _start(client, startedAt=began.isoformat(), heartbeat=True)
+    assert run["startedAt"].endswith("+00:00") and datetime.fromisoformat(run["startedAt"]) == began
+    assert client.post(f"{AGENTS}/{run['runId']}/heartbeat", json={}).status_code == 200
+    doc = _run(run["runId"])
+    assert datetime.fromisoformat(doc["lastSeenAt"]) > began + timedelta(minutes=39)
+    assert [a["runId"] for a in client.get(f"{API}/views/current").json()["agents"]] == [run["runId"]]   # 读端会收掉失联的：它还在
+    mid = (began + timedelta(minutes=10)).isoformat()                  # 本地偏移写的相位：不早于开始，不被钳
+    assert client.post(f"{AGENTS}/{run['runId']}/phase", json={"phase": "working", "at": mid}).json()["applied"] is True
+    assert _run(run["runId"])["phases"][-1]["at"] == mid
 
 
 def test_a_retry_with_the_same_client_key_does_not_move_the_start(client):

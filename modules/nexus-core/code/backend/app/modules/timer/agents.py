@@ -29,7 +29,7 @@ from __future__ import annotations
 import unicodedata
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from ... import config
 from ..events import service as events_service
@@ -302,10 +302,13 @@ def start(
         at = ts(started_at)  # 入口已校验带偏移
         if at > right_now + START_SKEW:
             raise UnprocessableError(f"startedAt 超前服务端时钟 300 秒以上：{started_at!r}")
-        if at < right_now - START_BACKDATE_MAX:
-            raise UnprocessableError(f"startedAt 早于此刻 {START_BACKDATE_MAX.days * 24 + START_BACKDATE_MAX.seconds // 3600} 小时以上：{started_at!r}")
+        # 不发心跳的运行，遗忘超时从 startedAt 起算：填得比它还早，开出来就是一条已经超时的运行，不收
+        back = START_BACKDATE_MAX if heartbeat else min(START_BACKDATE_MAX, timedelta(hours=config.settings.agent_run_timeout_hours))
+        if at < right_now - back:
+            raise UnprocessableError(f"startedAt 早于此刻 {back.total_seconds() / 3600:g} 小时以上：{started_at!r}")
         if at < right_now:  # 超前但在容差内的当此刻
-            started_str = started_at
+            # 存成 UTC 的写法，同服务端自己记的时刻：lastSeenAt 的单调（repo._seen_max）与按开始排序都是比字符串
+            started_str = at.astimezone(timezone.utc).isoformat()
     run = {
         "user": user,
         "runId": f"run_{uuid.uuid4().hex[:12]}",
