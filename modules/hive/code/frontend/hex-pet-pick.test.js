@@ -208,3 +208,11 @@ console.log("hex-pet-pick tests ok");
 assert.deepStrictEqual([0, 1, 2, 3].map((i) => { const s = P.restSlot(i, 100, 100); return [Math.sign(s.x), Math.sign(s.y)]; }), [[1, -1], [1, 1], [-1, 1], [-1, -1]]);
 assert.deepStrictEqual(P.restSlot(0, 100, 200), { x: 20, y: -40 });
 assert.deepStrictEqual(P.restSlot(4, 100, 200), { x: 10, y: -20 });
+
+// 小版（desktop.pet.v1「三·6」）：包列了 360p 才取小版；大立绘、读不到的小版、没列的包都取原版
+const small = { variants: ["360p"] };
+assert.strictEqual(P.clipFile(small, "写代码.webm"), "360p/写代码.webm");
+assert.strictEqual(P.clipFile(small, "写代码.webm", true), "写代码.webm");
+assert.strictEqual(P.clipFile(small, "写代码.webm", false, { "360p/写代码.webm": true }), "写代码.webm");
+assert.strictEqual(P.clipFile(small, "摸鱼.webm", false, { "360p/写代码.webm": true }), "360p/摸鱼.webm");
+[{}, { variants: [] }, { variants: ["180p"] }, { variants: "360p" }, null].forEach((pack) => assert.strictEqual(P.clipFile(pack, "a.webm"), "a.webm"));

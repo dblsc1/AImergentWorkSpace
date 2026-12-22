@@ -446,7 +446,7 @@
         var ok = function (f) { return typeof f === "string" && f !== "" && f.split("/").every(function (seg) { return seg !== "" && seg !== "." && seg !== ".."; }); };
         var moods = {};
         Object.keys(p.moods).forEach(function (m) { moods[m] = Array.isArray(p.moods[m]) ? p.moods[m].filter(ok) : []; });
-        packs[kind] = { moods: moods, image: ok(p.image) ? p.image : null, backdrop: p.backdrop }; renderPets(); renderEye(); if (centre) centre.redraw();
+        packs[kind] = { moods: moods, image: ok(p.image) ? p.image : null, backdrop: p.backdrop, variants: p.variants }; renderPets(); renderEye(); if (centre) centre.redraw();
       }
     }).catch(function () { /* 素材还没下：占位形象 */ });
   }
@@ -471,11 +471,20 @@
     return null;
   }
   var stillTall = {};
-  function mediaFor(pet, file) {
+  // 动作文件的地址。蜂巢上的小人取包里的 360p 小版，大立绘（big）取原版（Pk.clipFile，desktop.pet.v1「三·6」）；
+  // 小版读不到时 showMedia 记进 badSmall 并换回原版，之后这一段一直用原版
+  var badSmall = {}, smallOrig = {};
+  function clipUrl(kind, file, big) {
+    var dir = BASE + "hive/pets/" + encodeURIComponent(kind) + "/", enc = function (f) { return f.split("/").map(encodeURIComponent).join("/"); };
+    var f = Pk.clipFile(packs[kind], file, big, badSmall[kind]), url = dir + enc(f);
+    if (f !== file) smallOrig[url] = { kind: kind, file: f, url: dir + enc(file) };
+    return url;
+  }
+  function mediaFor(pet, file, big) {
     var still = !file && packs[pet.pack] && packs[pet.pack].image && stillOf(pet.pack);
     if (still) return { key: still, html: '<img class="st-art st-still' + (stillTall[pet.pack] ? " st-tall" : "") + '" alt="" src="' + esc(still) + '">' };
     if (!file) return { key: "svg", html: PLACEHOLDER };
-    var url = BASE + "hive/pets/" + encodeURIComponent(pet.pack) + "/" + file.split("/").map(encodeURIComponent).join("/");
+    var url = clipUrl(pet.pack, file, big);
     return { key: url, video: url, loop: true, html: '<video class="st-art" src="' + esc(url) + '" autoplay loop muted playsinline></video>' };
   }
   // 宠物的画面只经这里换。已有 <video> 就换它的 src，不重建元素；换成别的之前先把播放器放掉。
@@ -497,7 +506,12 @@
     slot.innerHTML = m.html;
     v = slot.querySelector("video");
     if (v) {
-      v.addEventListener("error", function () { if (v.parentNode === slot && v.getAttribute("src") && slot.__onError) slot.__onError(); });
+      v.addEventListener("error", function () {
+        if (v.parentNode !== slot || !v.getAttribute("src")) return;
+        var o = smallOrig[v.getAttribute("src")];
+        if (o) { (badSmall[o.kind] = badSmall[o.kind] || {})[o.file] = true; v.setAttribute("src", o.url); v.load(); return; }   // 小版读不到：换回原版
+        if (slot.__onError) slot.__onError();
+      });
       v.addEventListener("ended", function () { if (v.parentNode === slot && slot.__onEnded) slot.__onEnded(); });
     }
     return v;
@@ -553,7 +567,7 @@
       if (slot.dataset.over) { delete slot.dataset.over; slot.dataset.key = ""; fillPet(e, e.__pet, e.__run); }
       return;
     }
-    var url = BASE + "hive/pets/" + encodeURIComponent(e.__pet.pack) + "/" + w.file.split("/").map(encodeURIComponent).join("/");
+    var url = clipUrl(e.__pet.pack, w.file);
     var key = "ix:" + (w.loop ? "L:" : "1:") + url;
     if (slot.dataset.key === key) return;
     slot.dataset.key = key; slot.dataset.over = "1";
@@ -835,7 +849,7 @@
       slot.__greetPending = false;
       var hi = Pk.meetClip(moods, "human");
       if (hi && !reduced()) {
-        var url = BASE + "hive/pets/" + encodeURIComponent(kind) + "/" + hi.split("/").map(encodeURIComponent).join("/");
+        var url = clipUrl(kind, hi, true);
         slot.__greetUntil = now + GREET_MS; slot.__greetKey = url;
       }
     }
@@ -852,7 +866,7 @@
     }
     slot.__rhythm = Pk.rhythm(slot.__pack === kind ? slot.__rhythm : null, moods, mood, now, Math.random);
     slot.__pack = kind;
-    var m = mediaFor({ pack: kind }, slot.__rhythm.file);
+    var m = mediaFor({ pack: kind }, slot.__rhythm.file, true);
     if (slot.dataset.key === m.key) return;
     slot.dataset.key = m.key; showMedia(slot, m, function () { showPlaceholder(slot); });
   }
@@ -1321,7 +1335,7 @@
     loadPack(kind);
     humanFig.rhythm = Pk.rhythm(humanFig.pack === kind ? humanFig.rhythm : null, packs[kind] && packs[kind].moods, "waiting", Date.now(), Math.random);
     humanFig.pack = kind;
-    var m = mediaFor({ pack: kind }, humanFig.rhythm.file);
+    var m = mediaFor({ pack: kind }, humanFig.rhythm.file, true);
     if (slot.dataset.key === m.key) return;
     slot.dataset.key = m.key; showMedia(slot, m, function () { showPlaceholder(slot); });
   }
