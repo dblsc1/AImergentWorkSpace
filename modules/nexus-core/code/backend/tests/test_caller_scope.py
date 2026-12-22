@@ -1,6 +1,6 @@
 """调用方范围与匿名上报（契约 v2.19，``app/scope.py`` + agents 的匿名隔离）。
 
-网关转来 ``X-Nexus-Scope`` / ``X-Nexus-Anonymous``；这里验 nexus-core 这一道：report / 匿名只有四个上报端点，
+网关转来 ``X-Nexus-Scope`` / ``X-Nexus-Anonymous``；这里验 nexus-core 这一道：report / 匿名只有上报端点（四个；v2.63 起加 usage，那一个在 test_agent_usage.py 里验），
 read 再加 GET，其余 403；匿名开的运行与验证过的运行互相够不着，响应里不漏别人的东西。
 """
 

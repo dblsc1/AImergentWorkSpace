@@ -459,7 +459,8 @@ import importlib.util  # noqa: E402
 
 START = "/api/core/agents/start"
 REPORT_URIS = (START, "/api/core/agents/run_0123abcd/phase", "/api/core/agents/run_0123abcd/stop",
-               "/api/core/agents/run_0123abcd/heartbeat", START + "?x=1&y=../../hive")
+               "/api/core/agents/run_0123abcd/heartbeat", "/api/core/agents/run_0123abcd/usage",   # usage：v1.5
+               START + "?x=1&y=../../hive")
 
 
 def _v(stub, method, uri, token=None, cookie="", extra=None):

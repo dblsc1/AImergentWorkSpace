@@ -69,6 +69,16 @@ def _clean_segments(raw) -> list[dict]:
     return out
 
 
+_TOKEN_FIELDS = ("input", "cachedInput", "output", "reasoningOutput")
+
+
+def _clean_tokens(raw) -> dict | None:
+    """v2.63 ``tokens``：四个非负整数；形状不对的当没有（外部 source 也能写这类事件）。"""
+    if not (isinstance(raw, dict) and all(type(raw.get(f)) is int and raw[f] >= 0 for f in _TOKEN_FIELDS)):
+        return None
+    return {f: raw[f] for f in _TOKEN_FIELDS}
+
+
 def handle(envelope: dict) -> None:
     subject = envelope.get("subject") or {}
     data = envelope.get("data") or {}
@@ -107,6 +117,7 @@ def handle(envelope: dict) -> None:
             interactions=_clean_interactions(data.get("interactions")),
             **({"segments": segments} if (segments := _clean_segments(data.get("segments"))) else {}),
             **({"unverified": True} if data.get("unverified") is True else {}),  # v2.19：匿名开的运行
+            **({"tokens": tokens} if (tokens := _clean_tokens(data.get("tokens"))) else {}),  # v2.63：用量总数
         )
     repo.apply_lane(doc)
 

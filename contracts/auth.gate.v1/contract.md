@@ -1,6 +1,8 @@
 # auth.gate.v1 —— 一道登录门（开放契约）
 
-> **契约 id**：`auth.gate.v1`。**当前版本 v1.4**（2026-10-09，纯追加，见文末变更记录）。
+> **契约 id**：`auth.gate.v1`。**当前版本 v1.5**（2026-12-22，纯追加，见文末变更记录）。
+>
+> **v1.5**：上报面多一个端点 `POST <前缀>api/core/agents/{runId}/usage`（`contracts/agent.lane.v1`「用量」）。`report` 范围与匿名上报可以调它；别的一切不变。
 >
 > **v1.4**：设备令牌带**权限范围**（`report` ⊂ `read` ⊂ `write`），可以**单个吊销**、可以列出；不带任何凭据的请求在单人模式下**只能上报**。见「权限范围与匿名上报」节。v1.3 的令牌与行为不变（= `write`）。
 >
@@ -251,6 +253,7 @@ verify 按请求**出示的凭据**把调用方分成四类。**出示了就只�
 
 - **`report`（只上报）**：恰好四个端点——`POST <前缀>api/core/agents/start`、
   `POST <前缀>api/core/agents/{runId}/phase`、`…/{runId}/stop`、`…/{runId}/heartbeat`（「上报面」）。
+  v1.5 起上报面再加 `POST …/{runId}/usage`，共五个；下面说「上报面」的地方都包含它。
   别的什么都没有：没有任何 `GET`、没有 `<前缀>api/mcp/`、不能上传事件 / 活动 / 在场心跳。
 - **`read`（只读）**：上报面 + `<前缀>api/core/` 下的 `GET` + `<前缀>api/mcp/`（MCP 只收 `POST`；
   会写的工具由 MCP 按范围拒绝，见 `contracts/mcp.tools.v1`）。
@@ -261,7 +264,7 @@ verify 按请求**出示的凭据**把调用方分成四类。**出示了就只�
 
 | 端点 | 人（会话 cookie） | `write`（含 `hct1`） | `read` | `report` | 匿名（单人模式、开关开着） |
 |---|---|---|---|---|---|
-| 上报面（上面四个 `POST`） | ✓ | ✓ | ✓ | ✓ | ✓，且只能动匿名开的运行（后端） |
+| 上报面（上面四个 `POST`；v1.5 起加 `usage`，共五个） | ✓ | ✓ | ✓ | ✓ | ✓，且只能动匿名开的运行（后端） |
 | `<前缀>api/core/` 的 `GET` | ✓ | ✓ | ✓ | `403`（门） | `401`（门） |
 | `<前缀>api/core/` 的其它方法（上传事件 / 活动 / 心跳、计时、planner 写……；`HEAD` / `OPTIONS` 也算） | ✓ | ✓ | `403`（门） | `403`（门） | `401`（门） |
 | 只许人的端点（改检测设置 / 规则、给活动配任务、改挂……） | ✓ | `403`（后端） | `403`（门；`GET` 以外） | `403`（门） | `401`（门） |
@@ -272,7 +275,7 @@ verify 按请求**出示的凭据**把调用方分成四类。**出示了就只�
 - **缺省拒绝**：`report`、`read`、匿名只认表里写明的「方法 + 路径」，别的一律不放。`write` 不看方法
   （v1.2 的行为，老网关不转方法时照常）。
 - **上报面按原样字节全匹配**：对 `X-Original-URI` 去掉查询串后的**原样**路径做全匹配
-  `<前缀>api/core/agents/(start|<runId>/(phase|stop|heartbeat))`，`runId` 只许 `[A-Za-z0-9_-]{1,64}`。
+  `<前缀>api/core/agents/(start|<runId>/(phase|stop|heartbeat))`（v1.5 起括号里多一个 `usage`），`runId` 只许 `[A-Za-z0-9_-]{1,64}`。
   **不解码、不规范化**——带 `%XX`、`//`、结尾 `/`、大小写不同的写法都不在表里。这样门认的路径与 nginx
   规范化后转给后端的只可能是同一个。`read` 的 `GET` 沿用 v1.2 的判法（解一遍 `%XX`、拒绝 `.` / `..` 段与反斜杠）。
 - **方法只认 `X-Original-Method`**（网关转来的原始请求方法，见「消费方怎么接」）。缺这个头时 `report` /
@@ -577,6 +580,7 @@ docker compose exec auth python /app/auth_stub.py revoke-token 0000000000000000 
 | 2026-09-17 | v1 首版。契约文本从 `stub/auth_stub.py` 的实际行为反推得出 |
 | 2026-09-23 | 站点前缀（`contracts/gateway.v1` 第七节）：cookie `Path` 从固定 `/` 改为站点前缀（缺省仍是 `/`，未挂子路径的部署零变化）；占位实现加 `AUTH_BASE_PATH`；自带登录页从自己的地址推前缀，`next` 只接受前缀内地址 |
 | 2026-09-23 | **v1.1（纯追加）**：verify 的 `204` 可带 `X-Nexus-Tenant`，可回 `403`（登录了但没有可用租户）；新增 `GET /api/auth/me`，冻结最小形状 `{ok, user:{id, name}}`，`user.id` 等于 verify 的租户；login 请求体可带 `username`；login 可回 `429`；health 可带 `accounts` / `sharedPassword`；换实现清单加多用户与限次两条；安全约定加「只存哈希」「限次按网关看到的对端算」。占位实现加账号+密码（scrypt、账号文件、命令行管理、改密码/删账号作废会话），共享口令模式行为不变。引用改为按函数名，不再按行号 |
+| 2026-12-22 | **v1.5（纯追加，契约先行）**：上报面加 `POST <前缀>api/core/agents/{runId}/usage`（代理运行的 token 用量，`contracts/agent.lane.v1`「用量」），`report` 范围与匿名上报可调。只多放行一个「方法 + 路径」，缺省拒绝、原样字节全匹配的规则不变；v1.4 的实现不认它只是少一个能力，失败方向是拒绝（`403`）。占位实现：`REPORT_RE` |
 | 2026-10-09 | **v1.4（纯追加，契约先行）**：权限范围与匿名上报（仓主 2026-10-09）。① 新令牌格式 `hct2`，签名覆盖身份 + 范围 + 令牌 id + 到期；范围 `report` ⊂ `read` ⊂ `write`，`hct1` 照常可用 = `write`；② verify 读网关转来的 `X-Original-Method`，对 `report` / `read` / 匿名按放行表缺省拒绝，范围不够回 `403`，`204` 多回 `X-Nexus-Scope` / `X-Nexus-Anonymous`；③ 什么凭据都不带的请求在单人模式下只放行上报面（`AUTH_ANONYMOUS_REPORT`，缺省开），出示了坏凭据仍是 `401`；④ `POST /api/auth/tokens` 收 `name` / `scope`、多回 `id` 等字段、可回 `409`；`POST /api/auth/tokens/revoke` 收 `tokenId`（单个吊销，可回 `404`）；新增 `GET /api/auth/tokens`；命令行 `token --scope --name`、`tokens`、`revoke-token`；⑤ health 可带 `anonymousReport`；⑥ 令牌文件多一个键 `tokens`（令牌记录 = 白名单，有界）。**2026-10-09 评审修订（仍是 v1.4）**：单个吊销 = 删记录、不留墓碑（吊销腾出名额，列表与 `201` 不再有 `revoked`，重复吊销回 `404`）；全部身份合计 1000 条的总上限；出示了空的会话 cookie / 空的 `Authorization` = `401`，不再当匿名；verify 路径不记请求日志；网关不设门的 location 也要置空三个 `X-Nexus-*` 头；补「部署要求」一节。三条不变量不变（不变量 1 的措辞补上新的两个头）。消费方（网关）须转 `X-Original-Method` 并覆盖转发两个新头——`gateway.v1` 第九节 |
 | 2026-09-28 | **v1.3（纯追加，契约先行）**：设备令牌认的路径从 `<前缀>api/core/` 扩到再加 `<前缀>api/mcp/`（`contracts/mcp.tools.v1` 的对外入口）。只多开一个只读接口前缀，页面、`api/auth/`、`api/agent/` 照旧 `401`；v1.2 的实现不认它只是少一个能力，失败方向是拒绝。三条不变量不变。占位实现随 v0.3 AI 桥实现 PR 跟上（`_api_uri` 认两个前缀，测试 `test_bearer_opens_mcp_but_not_agent`） |
 | 2026-09-28 | **v1.2（纯追加）**：设备令牌。verify 可读 `Authorization: Bearer`（只在 `X-Original-URI` 落在 `<前缀>api/core/` 下时认，带了 Bearer 不回落到 cookie；原有 cookie 路径行为不变）；新增 `POST /api/auth/tokens`、`POST /api/auth/tokens/revoke`（只认 cookie、须 `application/json`）；消费方须给 verify 子请求带 `X-Original-URI`（gateway.v1 两份组装早已带）；换实现清单加一条可选项；安全约定加第 7 条。占位实现：`hct1.` 无状态令牌、按租户纪元吊销（`AUTH_TOKENS_FILE`）、`AUTH_TOKEN_DAYS`、命令行 `token` / `revoke`；没设 `AUTH_SECRET` 不发令牌。三条不变量不变 |

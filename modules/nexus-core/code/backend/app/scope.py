@@ -5,7 +5,7 @@
 （contracts/gateway.v1 第九节），同 ``tenant.py`` 的租户头。
 
 - 两个头都没有：行为与以前完全一样（人的会话、对内直连的 MCP、老网关后面的设备令牌）。
-- ``report``（含匿名）：只有四个上报端点。``read``：再加任何 GET。``write``：全部。**缺省拒绝**。
+- ``report``（含匿名）：只有上报端点（四个，v2.63 起加 usage 共五个）。``read``：再加任何 GET。``write``：全部。**缺省拒绝**。
 - 取值不认识 → 403，不猜。匿名标记非空 → 匿名，范围一律当 ``report``（不信它自带的范围头）。
 - 既有的「只许人」守卫看的是 ``Authorization: Bearer``，这里不碰它们。
 """
@@ -21,8 +21,8 @@ SCOPE_HEADER = b"x-nexus-scope"
 ANONYMOUS_HEADER = b"x-nexus-anonymous"
 SAME_HOST_HEADER = b"x-nexus-same-host"  # v2.43：网关说「请求来自本机」（gateway.v1 第十节）
 SCOPES = ("report", "read", "write")
-#: 上报面：恰好这四个 POST，路径全匹配（结尾多一个 / 也不算）。
-REPORT = re.compile(r"/api/core/agents/(?:start|[^/]+/(?:phase|stop|heartbeat))")
+#: 上报面：恰好这五个 POST（v2.63 加 usage），路径全匹配（结尾多一个 / 也不算）。
+REPORT = re.compile(r"/api/core/agents/(?:start|[^/]+/(?:phase|stop|heartbeat|usage))")
 _EXEMPT = ("/api/core/health",)
 PREFS_PATH = "/api/core/lanes/prefs"
 

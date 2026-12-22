@@ -5065,6 +5065,18 @@ v2.13「窗口 ↔ 代理会话」的「归一化」对**窗口标题**（给了
 2. **在跑的计时**：`timer/place` 选的记法存在在跑文档上，`timer/stop`（含倒计时到点收尾）按它写：`both` / `fill` 的回应是 `{running: false, event: null, unplacedId: null}`；`ignore` 与没经 `timer/place` 的计时（直接对任务开的）照旧。在跑时选了 `both` / `fill` 的，对账不再把「此刻在跑的计时」当成已占用的时间扣窗口块（停下才知道该扣哪些）。
 3. **`DELETE timer/unplaced/{barId}`**（只许人，同 `timer/unplaced/{barId}/place` 的门）：白条删掉、不进台账，`204`；不存在 `404`。在跑的计时扔掉仍用 `POST timer/cancel`。
 
+## v0.6：代理的 token 用量（v2.63，追加式）
+
+仓主 2026-12-22：「我聚焦在首先实现时间管理和 token 审计」；用量走通用的泳道协议，不给某个策略包单开接口。线上协议见 `contracts/agent.lane.v1`「用量」，这里是实现与读端。
+
+- 新端点 `POST /api/core/agents/{runId}/usage`，体 `{at, model?, tokens: {input, cachedInput, output, reasoningOutput}}`，回 `{runId, applied, reason, tokens}`。v2.44 预留的名字，本版实现。校验、`422` / `404`、`duplicate` / `closed` 的含义照 `agent.lane.v1`「用量」。
+- **上报的是累计值；一条运行的用量 = 各次上报里每个数的最大值。** 在跑时每次上报原样存在运行上（`agent_runs.usage`，按 `at` 排，上限 2000 条，到了上限并进最后一条）；写入与相位同一套办法：乐观锁加「未关闭」条件，关闭标记一打就落空。收下的上报（含重复）推进 `lastSeenAt`。
+- 运行结束时，`agent.run.completed` 的 `data` 追加 `usage`（各次上报）与 `tokens`（算好的总数）；从没报过用量的运行这两个键不出现，事件形状与以前逐字节相同。
+- 读端：`GET views/time-lanes` 的 `agents[]` 每条追加 `model`（运行的模型，可为 `null`）与 `tokens`（`{input, cachedInput, output, reasoningOutput}`；没报过为 `null`）。在跑与已结束的运行都有。
+- 调用方范围（v2.19）：上报面多这一个 `POST`，`report` 范围与匿名可以调；别的方法、多一个 `/` 照旧 `403`。
+- 用量不进人的时间、不进代理时长；既有端点的既有字段一个不改，不新增集合。按天、按项目的汇总本版不做，数据（各次上报）已经留着。
+- 与 `contracts/hive.stage.v1`「四·1」2026-11-07 预留的形状不同（那里是 `inputTokens` / `outputTokens` / `cacheTokens` / `costMicros` / `currency`，另有 MCP 工具与 `agent.usage` 事件）：仓主 2026-12-22 定用本节的形状，差别记在 `hive.stage.v1`「三十七」5。
+
 ## 变更记录
 
 见 `module_docs/contract-changelog.md`（从本文件拆出，只记历史不含规范）。

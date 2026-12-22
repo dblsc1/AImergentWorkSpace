@@ -141,10 +141,10 @@ TOKENS_FILE = os.environ.get("AUTH_TOKENS_FILE", "").strip() or (
 TOKEN_TTL = int(os.environ.get("AUTH_TOKEN_DAYS", "365")) * 86400
 # v1.4 匿名上报：仓主定缺省开（「没有 token 的请求只能上报」）。只在单人模式生效，见 _verify。
 ANON_REPORT = _bool("AUTH_ANONYMOUS_REPORT", True)
-# 上报面（report 范围与匿名的全部权限）：恰好这四个 POST。对 X-Original-URI 的**原样字节**做全匹配——
+# 上报面（report 范围与匿名的全部权限）：恰好这五个 POST（v1.5 加 usage）。对 X-Original-URI 的**原样字节**做全匹配——
 # 不解码、不规范化：带 %XX、//、结尾斜杠、大小写不同的写法一律不在表里。这样门认的路径与 nginx
 # 规范化后转给后端的路径只可能是同一个，没有「门看是 A、后端收到 B」的缝。
-REPORT_RE = re.compile(re.escape(BASE_PATH) + r"api/core/agents/(?:start|[A-Za-z0-9_-]{1,64}/(?:phase|stop|heartbeat))")
+REPORT_RE = re.compile(re.escape(BASE_PATH) + r"api/core/agents/(?:start|[A-Za-z0-9_-]{1,64}/(?:phase|stop|heartbeat|usage))")
 
 
 # ── 账号文件 ─────────────────────────────────────────────────────
