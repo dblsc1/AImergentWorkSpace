@@ -33,6 +33,7 @@ class Caller(NamedTuple):
     anonymous: bool
     same_host: bool = False  # 本机发来的（只看 == "1"）；匿名 + 本机 = 开已核实的运行
     admin_port: bool = False  # 从管理端口进来的（头恰好一个、去掉首尾空白后恰为 admin；大小写、重复、别的值一律不算）
+    employee_port: bool = False  # 网关分了两个端口、而这个请求不是从管理端口来的（带了端口头但不算 admin）；没有端口头 = 单端口的部署，为假
 
 
 _current: ContextVar[Caller] = ContextVar("caller", default=Caller(None, False))
@@ -90,7 +91,7 @@ class ScopeMiddleware:
                              else "只读：只能 GET，或上报代理运行"))
             return
         admin_port = len(ports) == 1 and ports[0] == b"admin"
-        token = _current.set(Caller(scope, anonymous, anonymous and same_host, admin_port))  # 只有匿名才认「本机」
+        token = _current.set(Caller(scope, anonymous, anonymous and same_host, admin_port, bool(ports) and not admin_port))  # 只有匿名才认「本机」
         try:
             await self.app(scope_, receive, send)
         finally:

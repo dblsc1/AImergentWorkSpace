@@ -9,15 +9,23 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 
+from ...scope import caller
+from ..planner.errors import ForbiddenError
 from . import service
 from .schemas import RestoreRequest, RestoreResultOut
 
 router = APIRouter(tags=["restore"])
 
 
-@router.post("/restore", response_model=RestoreResultOut)
+def _not_from_the_employee_port() -> None:
+    """v2.67：分了管理端口和员工端口的部署里，导入数据只在管理端口上做（预演也一样）。单端口的部署没有端口头，照旧。"""
+    if caller().employee_port:
+        raise ForbiddenError("这个部署分了管理端口和员工端口：导入数据只在管理端口上做")
+
+
+@router.post("/restore", response_model=RestoreResultOut, dependencies=[Depends(_not_from_the_employee_port)])
 def restore_snapshot(
     body: RestoreRequest, request: Request,
     dryRun: bool = True, checksum: str | None = None,  # noqa: N803 —— 查询参数名即契约

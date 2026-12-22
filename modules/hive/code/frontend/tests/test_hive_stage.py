@@ -186,6 +186,9 @@ def open_stage(browser: Browser, base: str, *, width: int = 1280, height: int = 
         yield st
         assert errors == [], errors
     finally:
+        # 页面一直在轮询，桩（st.route）答的时候要问页面此刻几点（page.evaluate）：关页面时正好有一个在途的，
+        # 它就在已关的页面上炸，错误落到下一个用例头上（本机约十次里一次）。先把在途的桩收掉再关。
+        page.unroute_all(behavior="ignoreErrors")
         context.close()
 
 

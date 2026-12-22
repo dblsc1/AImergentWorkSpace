@@ -274,3 +274,34 @@ def test_ai_source_is_403_and_nothing_is_written(client, ai_token):
     assert not any(counts.values())
     denied = client.get(AUDIT, params={"outcome": "denied"}).json()["items"][0]
     assert denied["op"] == "restore"
+
+
+# --------------------------------------------------------------- v2.67：分了两个端口时只在管理端口上导入
+
+@pytest.mark.parametrize("port_headers", [
+    [("X-Nexus-Port", "employee")],
+    [("X-Nexus-Port", "Admin")],
+    [("X-Nexus-Port", "anything")],
+    [("X-Nexus-Port", "admin"), ("X-Nexus-Port", "admin")],     # 重复：网关只会给一个
+    [("X-Nexus-Port", "admin"), ("X-Nexus-Port", "employee")],
+])
+def test_restore_from_the_employee_port_is_403_and_writes_nothing(client, port_headers):
+    snapshot = _build(client)
+    _wipe()
+    checksum = _dry_run_checksum(client, snapshot)                # 没有端口头时算出来的，拿来试真写
+    for kwargs in ({}, {"dry_run": False, "checksum": checksum}):
+        resp = client.post(RESTORE, json=snapshot, params={"dryRun": "true", **({"dryRun": "false", "checksum": checksum} if kwargs else {})},
+                           headers=port_headers)
+        assert resp.status_code == 403, resp.text
+        assert "管理端口" in resp.json()["detail"]
+    assert client.post(RESTORE, json={"nonsense": 1}, headers=port_headers).status_code == 403   # 体不对也先答 403
+    assert not any(_counts().values())
+
+
+def test_restore_from_the_admin_port_and_without_a_port_header_still_works(client):
+    snapshot = _build(client)
+    _wipe()
+    assert _restore(client, snapshot, headers={"X-Nexus-Port": "admin"}).status_code == 200
+    checksum = _dry_run_checksum(client, snapshot)                # 单端口的部署：没有这个头，照旧
+    assert _restore(client, snapshot, dry_run=False, checksum=checksum).status_code == 200
+    assert _counts()["zones"] == len(snapshot["zones"])

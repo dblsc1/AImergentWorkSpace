@@ -687,3 +687,23 @@ def test_card_stays_with_a_line_when_the_reread_after_a_write_fails(browser, bas
         assert st.page.locator(CARD).is_visible() and _rows(st) == before
         assert st.page.locator(CARD + " .hs-msg:not([hidden])").inner_text() == "清单没读到（HTTP 500）"
         assert st.page.locator(CARD + " button:disabled").count() == 0
+
+
+def _me_says(status: int, port: str | None) -> Any:
+    def setup(st: Any) -> None:
+        _day(st)
+        body = {"ok": True, "user": {"id": "u1", "name": "bob"}, **({"port": port} if port else {})}
+        st.page.route(re.compile(r".*/api/auth/me$"), lambda r: r.fulfill(status=status, content_type="application/json", body=json.dumps(body)))
+    return setup
+
+
+def test_import_button_is_hidden_on_the_employee_port_only(browser, base) -> None:  # noqa: F811  nexus-core v2.67
+    with open_stage(browser, base, width=1600, setup=_me_says(200, "employee")) as st:
+        st.page.wait_for_function("() => document.querySelector('#importData').hidden")
+        assert st.page.locator("#exportData").is_visible()
+    for status, port in ((200, "admin"), (200, None), (500, "employee")):   # 管理端口、单端口、读不到：照常出
+        with open_stage(browser, base, width=1600, setup=_me_says(status, port)) as st:
+            with st.page.expect_response(re.compile(r".*/api/auth/me$")):
+                st.page.reload()
+            st.page.wait_for_timeout(200)
+            assert st.page.locator("#importData").is_visible(), (status, port)
