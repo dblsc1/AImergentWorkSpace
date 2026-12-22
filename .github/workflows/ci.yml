@@ -8,6 +8,10 @@ on:
     branches: [main, dev, v0.3, v0.4, v0.5, v0.6]
 permissions:
   contents: read
+# 同一个 PR 又推了新提交：旧的那一轮不用跑完。分支上的 push（合并之后那一轮）不取消，每个合并提交都留一份结果。
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test-nexus-core:
     name: nexus-core 测试
@@ -182,15 +186,58 @@ jobs:
         # 不走 run.sh —— 它在依赖不全时打印装法然后 exit 0，在 CI 里是假绿。
         # screenshot_dropdown.py 是截图工具不是测试，pytest 不会收集它。
         run: python -m pytest . -q -rs
+
+  # 要浏览器的另外两套页面测试原来排在「ring 前端测试」后面一个接一个跑，整个 CI 等的就是那一个 job
+  # （2026-12-22 实测：ring 155 秒、顶栏 7 秒、assistant 89 秒、hive 554 秒，合计近 14 分钟；别的 job 最长 4 分钟）。
+  # 拆成各自的 job 并行跑；hive 那套再按文件分成 4 块（tools/shard_test_files.py）。依赖同 ring 那份 requirements.txt。
+  assistant-e2e:
+    name: assistant 页面测试
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: modules/ring/code/frontend/tests
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'   # 同 ring-e2e：别升
+      - name: 装依赖
+        run: |
+          pip install -q -r requirements.txt
+          python -m playwright install --with-deps chromium
       - name: 顶栏泳道预览（navbar.js + 共享 lanes.js）
-        # 顶栏属 nginx-docker，但要浏览器：借本 job 装好的 playwright 跑。
+        # 顶栏属 nginx-docker，但要浏览器。
         run: python -m pytest ../../../../nginx-docker/tests/test_navbar_lanes.py -q -rs
       - name: 待批准页 + 自动记录页（modules/assistant：聊天、待确认建议、检测设置、分类规则）
-        # 同样要浏览器：借本 job 装好的 playwright 跑，单独一次 pytest（两套 conftest 各管各的）。
+        # 单独一次 pytest（两套 conftest 各管各的）。
         run: python -m pytest ../../../../assistant/code/frontend/tests -q -rs
-      - name: 蜂巢页的「此刻的焦点」（中心格 + 项目格描边，要看 DOM）
-        # hive 别的测试是 node 里的纯逻辑（上面的「hive 前端测试」）；这一条要浏览器，同样借本 job 的 playwright。
-        run: python -m pytest ../../../../hive/code/frontend/tests -q -rs
+
+  hive-e2e:
+    # hive 别的测试是 node 里的纯逻辑（上面的「hive 前端测试」）；这一套要浏览器、要看 DOM。
+    name: hive 页面测试 · ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false   # 一块红了别的照跑完：一次看全哪些文件坏了
+      matrix:
+        shard: [1, 2, 3, 4]   # 改块数要同时改下面命令里的 4 与 tools/test_shard_test_files.py 里的 4
+    defaults:
+      run:
+        working-directory: modules/hive/code/frontend/tests
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'   # 同 ring-e2e：别升
+      - name: 装依赖
+        run: |
+          pip install -q -r ../../../../ring/code/frontend/tests/requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: pytest（第 ${{ matrix.shard }} 块）
+        # 先把文件名取出来再跑：脚本失败（空块）时这一步要红，不能落成不带文件名的「全跑」。
+        run: |
+          files=$(python "$GITHUB_WORKSPACE/tools/shard_test_files.py" . ${{ matrix.shard }} 4)
+          echo "$files"
+          python -m pytest $files -q -rs
 
   installer:
     name: 安装器
