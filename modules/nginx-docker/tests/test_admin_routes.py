@@ -13,12 +13,25 @@ from test_hive_routes import COMPOSE, ROOT, TEMPLATE, _blocks, _pick
 RELEASE_COMPOSE = ROOT / "release" / "docker-compose.yml"
 WEB_DOCKERFILE = ROOT / "release" / "web.Dockerfile"
 ADMIN_PAGE = ROOT / "contracts" / "auth.gate.v1" / "stub" / "admin" / "index.html"
-ADMIN_ONLY_404 = "if ($honeycomb_port = admin) { return 404; }"
 BASES = ["/", "/Cockpit/"]
 
 
 def _template() -> str:
     return TEMPLATE.read_text(encoding="utf-8")
+
+
+def _refused(base: str, port: str, uri: str) -> bool:
+    """按 nginx 的 map 规则（先字面、再按书写顺序第一条匹配的正则、最后 default）算 $honeycomb_port_refused。"""
+    text = _template().replace("${HONEYCOMB_BASE_PATH}", base)
+    table = re.search(r'map "\$honeycomb_port:\$uri" \$honeycomb_port_refused \{(.*?)\n\}', text, re.S).group(1)
+    default, key = None, f"{port}:{uri}"
+    for line in table.strip().splitlines():
+        if line.split()[0] == "default":
+            default = line.split()[1].rstrip(";")
+    for pattern, value in re.findall(r'^\s*"~(.*)" ([01]);$', table, re.M):
+        if re.search(re.sub(r"\\Q(.*?)\\E", lambda m: re.escape(m.group(1)), pattern), key):
+            return value == "1"
+    return default == "1"
 
 
 def test_two_listeners_and_the_side_comes_from_the_listener_not_the_client() -> None:
@@ -45,24 +58,20 @@ def test_port_header_is_set_in_every_location_that_proxies() -> None:
 
 
 @pytest.mark.parametrize("base", BASES)
-def test_admin_page_is_gated_not_injected_and_employee_gets_404(base: str) -> None:
+def test_admin_page_is_gated_and_not_injected(base: str) -> None:
     body = _pick(base, base + "admin/")
-    assert "if ($honeycomb_port = employee) { return 404; }" in body
     assert "include /etc/nginx/honeycomb/gate.inc;" in body
     assert "inject.inc" not in body  # 页面自带顶栏
     assert "alias /usr/share/nginx/html/admin/;" in body and f"{base}admin/index.html" in body
-    assert body.index("return 404") < body.index("gate.inc")
-    bare = _pick(base, base + "admin")
-    assert "if ($honeycomb_port = employee) { return 404; }" in bare and f"return 302 {base}admin/;" in bare
+    assert f"return 302 {base}admin/;" in _pick(base, base + "admin")
     assert "admin/" not in _pick(base, base + "hive/app.js")
 
 
 @pytest.mark.parametrize("base", BASES)
 @pytest.mark.parametrize("uri", ["team", "team/", "team/index.html"])
-def test_team_redirects_to_admin_on_the_admin_port_and_is_404_on_the_employee_port(base: str, uri: str) -> None:
+def test_team_redirects_to_admin(base: str, uri: str) -> None:
     body = _pick(base, base + uri)
-    assert f"if ($honeycomb_port = admin) {{ return 302 {base}admin/; }}" in body
-    assert "return 404;" in body and "alias" not in body and "gate.inc" not in body
+    assert f"return 302 {base}admin/;" in body and "alias" not in body and "gate.inc" not in body
 
 
 @pytest.mark.parametrize("base", BASES)
@@ -71,18 +80,52 @@ def test_site_root_goes_to_admin_page_on_the_admin_port_and_to_hive_on_the_emplo
     assert f"if ($honeycomb_port = admin) {{ return 302 {base}admin/; }}" in body and f"return 302 {base}hive/;" in body
 
 
-@pytest.mark.parametrize("base", BASES)
-@pytest.mark.parametrize("uri", ["api/mcp/", "api/agent/", "ring/", "timer", "timer/", "assistant", "assistant/x",
-                                 "auto", "auto/x", "index.html", "anything-else"])
-def test_admin_port_has_no_other_routes(base: str, uri: str) -> None:
-    assert ADMIN_ONLY_404 in _pick(base, base + uri)
+def test_refusal_is_decided_once_before_any_location() -> None:
+    text = _template()
+    check = "if ($honeycomb_port_refused) { return 404; }"
+    assert text.count(check) == 1 and text.index(check) < text.index("    location ")
+    assert text.index("server {") < text.index(check)
+    assert "$honeycomb_port = employee" not in text and text.count("$honeycomb_port = admin") == 1  # 只剩站点根那一处
 
 
 @pytest.mark.parametrize("base", BASES)
-@pytest.mark.parametrize("uri", ["login/", "api/auth/login", "__cockpit/navbar.js", "favicon.ico", "hive/", "hive/mini",
-                                 "hive/pets/x/pack.json", "api/core/health"])
-def test_routes_shared_by_both_ports_are_not_blocked_on_either(base: str, uri: str) -> None:
-    assert ADMIN_ONLY_404 not in _pick(base, base + uri)
+@pytest.mark.parametrize("uri", ["admin", "admin/", "admin/index.html", "team", "team/", "team/index.html"])
+def test_employee_port_refuses_admin_and_team(base: str, uri: str) -> None:
+    assert _refused(base, "employee", base + uri)
+
+
+@pytest.mark.parametrize("base", BASES)
+@pytest.mark.parametrize("uri", ["", "hive/", "login/", "api/auth/login", "api/core/views/tree", "api/mcp/", "api/agent/x",
+                                 "ring/", "timer", "assistant/x", "__cockpit/current", "administrator", "teams/x",
+                                 "__echo_tenant", "anything-else"])
+def test_employee_port_refuses_nothing_else(base: str, uri: str) -> None:
+    assert not _refused(base, "employee", base + uri)
+    assert not _refused(base, "employee", "/healthz") and not _refused(base, "employee", "/__auth_verify")
+
+
+@pytest.mark.parametrize("base", BASES)
+@pytest.mark.parametrize("uri", ["", "admin", "admin/", "admin/index.html", "team", "team/", "team/x", "login", "login/",
+                                 "login/login.js", "api/auth/login", "api/auth/team/accounts", "api/core/views/tree",
+                                 "__cockpit/navbar.js", "__cockpit/current", "favicon.ico", "favicon.svg", "hive", "hive/",
+                                 "hive/mini", "hive/pets/x/pack.json", "hive/index.html"])
+def test_admin_port_serves_its_own_routes(base: str, uri: str) -> None:
+    assert not _refused(base, "admin", base + uri)
+    assert not _refused(base, "admin", "/healthz") and not _refused(base, "admin", "/__auth_verify")
+
+
+@pytest.mark.parametrize("base", BASES)
+@pytest.mark.parametrize("uri", ["api/mcp/", "api/mcp/x", "api/agent/health", "ring/", "timer", "timer/", "assistant",
+                                 "assistant/x", "auto", "auto/x", "index.html", "anything-else", "administrator", "hivex",
+                                 "api/core", "api/corex/y", "api/authx", "favicon.icox", "__echo_tenant", "my-app/",
+                                 "hive/a\nb", "admin\n/x"])
+def test_admin_port_refuses_everything_else(base: str, uri: str) -> None:
+    assert _refused(base, "admin", base + uri)
+
+
+def test_admin_port_refuses_paths_outside_the_site_prefix() -> None:
+    for uri in ["/", "/admin/", "/hive/", "/api/core/x", "/login/"]:
+        assert _refused("/Cockpit/", "admin", uri)
+    assert _refused("/Cockpit/", "admin", "/__echo_backend") and _refused("/", "admin", "/healthzz")
 
 
 @pytest.mark.parametrize("base", BASES)

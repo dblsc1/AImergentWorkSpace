@@ -9,13 +9,15 @@
 # 与 honeycomb-install.sh 做同样的事：放下本版 compose；第一次装生成 .env（随机口令，
 # 打印一次）；再次运行保留 .env 与数据、只换镜像（升级）；拉镜像、起服务。
 #
-# 环境变量（都可不设）：HONEYCOMB_DIR（缺省 .\honeycomb）、HONEYCOMB_BIND（缺省 127.0.0.1:8800）
+# 环境变量（都可不设）：HONEYCOMB_DIR（缺省 .\honeycomb）、HONEYCOMB_BIND（缺省 127.0.0.1:8800）、
+# HONEYCOMB_ADMIN_BIND（管理端口，缺省 127.0.0.1:8831；同一台机器装第二份时要换一个端口）
 $ErrorActionPreference = 'Stop'
 
 $Tag = '__TAG__'
 $Repo = 'https://github.com/dblsc1/AImergentWorkSpace'
 $Dir = if ($env:HONEYCOMB_DIR) { $env:HONEYCOMB_DIR } else { Join-Path (Get-Location) 'honeycomb' }
 $Bind = if ($env:HONEYCOMB_BIND) { $env:HONEYCOMB_BIND } else { '127.0.0.1:8800' }
+$AdminBind = if ($env:HONEYCOMB_ADMIN_BIND) { $env:HONEYCOMB_ADMIN_BIND } else { '127.0.0.1:8831' }
 
 function Die($msg) { Write-Host "[错误] $msg" -ForegroundColor Red; exit 1 }
 
@@ -91,6 +93,8 @@ if (-not (Test-Path '.env')) {
     "AUTH_SECRET=$(Rand)",
     '# 只本机能访问。要放到局域网改成 0.0.0.0:8800，但先在前面加 TLS（见 README）。',
     "HONEYCOMB_BIND=$Bind",
+    '# 管理端口（管理员的 /admin/ 页）。只本机能访问。',
+    "HONEYCOMB_ADMIN_BIND=$AdminBind",
     'HONEYCOMB_TZ=Asia/Shanghai',
     '# 内置 AI 聊天（可选，缺省关）：主路径是用你自己的 AI CLI（见 README「把你的 CLI 接到 HoneyComb」）。',
     '# 想要页面里自带的聊天：取消下面两行注释、填好下面的模型密钥（缺省 DeepSeek；换模型见 README），再 docker compose up -d。',

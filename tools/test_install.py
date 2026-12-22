@@ -80,7 +80,6 @@ def test_retired_pages_redirect_to_hive_in_generated_and_hand_written(out):
     """待批准、自动记录两页退役：任何路径 302 到蜂巢页；没有页签、没有挂目录（gateway.v1 第十二节）。"""
     _, _, nginx = out
     hand = _render((install.ROOT / "deploy" / "nginx" / "templates" / "default.conf.template").read_text(encoding="utf-8"))
-    hand = hand.replace("if ($honeycomb_port = admin) { return 404; } ", "")   # 手写那份在管理端口上先回 404（gateway.v1 第十三节）；生成的单端口那份没有
     for text in (nginx, hand):
         for prefix in ("/assistant/", "/auto/"):
             assert f"location {prefix} {{ return 302 /hive/; }}" in text
@@ -384,8 +383,7 @@ def test_empty_agent_upstream_never_reaches_dns_but_keeps_the_gate():
     assert 'set $honeycomb_agent "";' in block
     assert 'if ($honeycomb_agent = "") { set $honeycomb_agent "127.0.0.1:1"; }' in block
     assert block.index("gate.inc") < block.index("proxy_pass")
-    # 管理端口的 404（第十三节）按端口判、不看登录，本来就在门之前；除它以外不许有 return
-    assert not [l for l in block.splitlines() if (l.strip().startswith("return") or "{ return" in l) and "$honeycomb_port" not in l]
+    assert not [l for l in block.splitlines() if l.strip().startswith("return") or "{ return" in l]
     for f in ("deploy/docker-compose.yml", "release/docker-compose.yml"):
         c = yaml.safe_load((install.ROOT / f).read_text(encoding="utf-8"))
         assert c["services"]["web"]["environment"]["AGENT_UPSTREAM"] == "${AGENT_UPSTREAM:-}", f

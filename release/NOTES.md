@@ -18,6 +18,8 @@ powershell -ExecutionPolicy Bypass -File .\honeycomb-install.ps1
 装完打开 <http://127.0.0.1:8800/>，登录口令脚本会打印一次，也存在 `honeycomb/.env` 里。
 再跑一次同一个脚本 = 升级到这一版（保留配置与数据）。
 
+这一版多一个管理端口（缺省 `127.0.0.1:8831`，管理员在装服务的电脑上打开 `http://127.0.0.1:8831/admin/`）。同一台机器装了两份的：升级第二份之前，在它的 `.env` 里加一行 `HONEYCOMB_ADMIN_BIND=127.0.0.1:8832`，两份不能同号。
+
 > Windows 脚本在 CI 里用 PowerShell 7 和 5.1 真跑过，并在 Windows 10 真机（自带 PowerShell 5.1 + Docker Desktop）上验收过安装与升级。
 
 **AI**：缺省用你自己的 AI CLI（Claude Code / Codex / opencode）接 HoneyComb 的 MCP，见 README「把你的 CLI 接到 HoneyComb」，不需要模型密钥。
