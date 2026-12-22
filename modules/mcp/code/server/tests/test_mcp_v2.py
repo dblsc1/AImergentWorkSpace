@@ -347,7 +347,7 @@ def test_get_pending_classify_windows(servers):
 
 def test_get_pending_classify_windows_tiers_off_does_not_fetch_blocks(servers):
     r = ok(servers, "Get_Pending_Classify_Windows", {}, {"X-Nexus-Tenant": "u_tiersoff"})
-    assert r["items"] == [] and r["tiersOff"] is True and "自动记录" in r["note"] and len(r["note"]) <= 100
+    assert r["items"] == [] and r["tiersOff"] is True and "三级分类" in r["note"] and len(r["note"]) <= 100
     assert not any(p.endswith("/blocks") for _, p, *_ in Fake.requests)
     # 读不到设置（老后端）也当没开
     assert ok(servers, "Get_Pending_Classify_Windows", {}, {"X-Nexus-Tenant": "u_old"})["tiersOff"] is True
@@ -538,7 +538,7 @@ def test_direct_apply_403_mid_batch_stops_and_reports_done_items(servers):
     out = ok(servers, "CRUD_Windowsblock", {"items": [{"action": "generic", "block": "a"}, {"action": "generic", "block": "b"},
                                                        {"action": "generic", "block": "c"}], "direct_apply": True}, h)
     assert [r["ok"] for r in out["results"]] == [False]   # 第一条就 403：停止，后面的没发
-    assert out["results"][0]["status"] == 403 and "总开关" in out["results"][0]["detail"] and "自动记录" in out["results"][0]["detail"]
+    assert out["results"][0]["status"] == 403 and "总开关" in out["results"][0]["detail"] and "活动检测的权限" in out["results"][0]["detail"]
     assert len(posts()) == 1 and "被拒" in out["note"] and "总开关" in out["note"] and len(out["note"]) <= 100
     # 中途才 403：前面做完的保留
     Fake.requests.clear(); Fake.bodies.clear(); Fake.scopes.clear()

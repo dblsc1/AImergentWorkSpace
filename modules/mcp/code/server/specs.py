@@ -259,7 +259,7 @@ ABOUT = (
 
 TIERS = [
     {"level": 1, "name": "原始窗口", "read": ["Get_Pending_Classify_Windows", "Get_Blocks_Match_History", "Get_Rules"],
-     "write": ["CRUD_Windows_Classify_Rules"], "humanSees": "自动记录 → 窗口分类规则栏"},
+     "write": ["CRUD_Windows_Classify_Rules"], "humanSees": "蜂巢页右上角「AI 决策」里的窗口分类规则卡"},
     {"level": 2, "name": "Windowsblock", "read": ["Get_History(detail=windows)", "Get_Tasks_Match_History", "Get_Rules"],
      "write": ["CRUD_Windowsblock", "CRUD_Windowsblock_Classify_Rules"], "humanSees": "蜂巢旁的决策栏"},
     {"level": 3, "name": "秘书总结", "read": ["Get_History", "Get_Arrangements", "Get_Now"],

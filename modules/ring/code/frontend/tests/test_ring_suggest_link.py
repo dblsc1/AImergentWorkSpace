@@ -16,7 +16,7 @@ from conftest import CURRENT_IDLE, PAGE_NAME, RingHarness, _install_stub_routes
 from playwright.sync_api import Browser
 
 NAV_WITH = {"home": "/hive/", "timer": "/ring/", "tabs": [
-    {"href": "/hive/", "label": "任务"}, {"href": "/ring/", "label": "计时"}, {"href": "/assistant/", "label": "待批准"}]}
+    {"href": "/hive/", "label": "任务"}, {"href": "/ring/", "label": "计时"}]}
 NAV_WITHOUT = {"home": "/", "timer": "/ring/", "tabs": [{"href": "/ring/", "label": "计时"}]}
 
 
@@ -43,11 +43,11 @@ def open_page(browser: Browser, base: str, status: int, total: int, nav: dict | 
         context.close()
 
 
-def test_link_shows_count_and_points_to_assistant(browser, static_base_url):
+def test_link_shows_count_and_points_to_the_hive_page(browser, static_base_url):   # 2026-12-22：「待批准」页退役，批准在蜂巢页的「AI 决策」
     with open_page(browser, static_base_url, 200, 3, NAV_WITH) as (page, urls):
         page.wait_for_selector("#suggest-link:not([hidden])")
-        assert page.inner_text("#suggest-link") == "3 条待确认 → 待批准"
-        assert page.get_attribute("#suggest-link", "href") == "../assistant/"
+        assert page.inner_text("#suggest-link") == "3 条待确认 → AI 决策"
+        assert page.get_attribute("#suggest-link", "href") == "../hive/"
         assert all("status=pending" in u and "limit=1" in u for u in urls) and urls
         # 两块面板已经搬走，计时页上不再有
         assert page.locator("#suggest-panel, #chat-panel").count() == 0
@@ -66,4 +66,4 @@ def test_link_visible_without_gateway_nav(browser, static_base_url):
     """没注入页签配置（直接打开文件、单测）时不猜，照常显示。"""
     with open_page(browser, static_base_url, 200, 1) as (page, _urls):
         page.wait_for_selector("#suggest-link:not([hidden])")
-        assert page.inner_text("#suggest-link") == "1 条待确认 → 待批准"
+        assert page.inner_text("#suggest-link") == "1 条待确认 → AI 决策"

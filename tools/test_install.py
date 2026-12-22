@@ -56,17 +56,16 @@ def test_static_modules_are_mounted_not_run(out):
     for mount in (
         "../../modules/hive/code/frontend:/usr/share/nginx/html/hive:ro",
         "../../modules/ring/code/frontend:/usr/share/nginx/html/ring:ro",
-        "../../modules/assistant/code/frontend:/usr/share/nginx/html/assistant:ro",
-        "../../modules/assistant/code/frontend:/usr/share/nginx/html/auto:ro",
         "${HONEYCOMB_LOGIN_DIR:-../../contracts/auth.gate.v1/stub/web}:/usr/share/nginx/html/login:ro",
         "../../modules/nginx-docker/static:/usr/share/nginx/html/__cockpit:ro",
     ):
         assert mount in volumes
+    assert not [v for v in volumes if "/modules/assistant/" in v], "待批准与自动记录两页退役：目录不再挂进网关"
 
 
 def test_frontends_are_gated_and_login_is_not(out):
     _, _, nginx = out
-    for prefix in ("/hive/", "/ring/", "/assistant/", "/auto/"):
+    for prefix in ("/hive/", "/ring/"):
         block = _location(nginx, prefix)
         assert "include /etc/nginx/honeycomb/gate.inc;" in block
         assert "include /etc/nginx/honeycomb/inject.inc;" in block, "前端要被注入共享顶栏"
@@ -75,6 +74,17 @@ def test_frontends_are_gated_and_login_is_not(out):
     assert "auth_request" not in login and "gate.inc" not in login, "登录页设门 = 谁都进不来"
     assert "inject.inc" not in login, "还没进门就给导航是错的"
     assert "location = / { return 302 /hive/; }" in nginx
+
+
+def test_retired_pages_redirect_to_hive_in_generated_and_hand_written(out):
+    """待批准、自动记录两页退役：任何路径 302 到蜂巢页；没有页签、没有挂目录（gateway.v1 第十二节）。"""
+    _, _, nginx = out
+    hand = _render((install.ROOT / "deploy" / "nginx" / "templates" / "default.conf.template").read_text(encoding="utf-8"))
+    for text in (nginx, hand):
+        for prefix in ("/assistant/", "/auto/"):
+            assert f"location {prefix} {{ return 302 /hive/; }}" in text
+            assert f"location = {prefix.rstrip('/')} {{ return 302 /hive/; }}" in text
+            assert f"alias /usr/share/nginx/html{prefix}" not in text
 
 
 def test_navbar_chip_degrades_instead_of_redirecting(out):
@@ -234,20 +244,18 @@ def test_auth_upstream_and_extra_routes_are_replaceable(out):
 
 
 def test_navbar_tabs_follow_installed_frontends(tmp_path):
-    """只装 assistant：顶栏只有待批准、自动记录两个页签，计时芯片无去处，不出点了 404 的死页签。"""
+    """只装 assistant：顶栏没有页签（两页已退役），计时芯片无去处，不出点了 404 的死页签。"""
     plan = install.resolve(["assistant"])
     generate.emit(install.ROOT, plan, tmp_path)
     nginx = _render((tmp_path / "nginx" / "templates" / "default.conf.template").read_text(encoding="utf-8"))
-    assert """set $honeycomb_nav '{"home":"/","timer":null,"tabs":[{"href":"/assistant/","label":"待批准"},{"href":"/auto/","label":"自动记录"}]}';""" in nginx
+    assert """set $honeycomb_nav '{"home":"/","timer":null,"tabs":[]}';""" in nginx
 
 
-def test_navbar_four_tabs_same_in_hand_written_and_generated(out):
-    """缺省组装的顶栏：任务、待批准、自动记录，手写与生成的两份逐字相同。"""
+def test_navbar_only_task_tab_same_in_hand_written_and_generated(out):
+    """缺省组装的顶栏只有「任务」，手写与生成的两份逐字相同。"""
     _, _, nginx = out
     hand = _render((install.ROOT / "deploy" / "nginx" / "templates" / "default.conf.template").read_text(encoding="utf-8"))
-    nav = """set $honeycomb_nav '{"home":"/hive/","timer":"/hive/","tabs":[{"href":"/hive/","label":"任务"},""" \
-          """{"href":"/assistant/","label":"待批准"},""" \
-          """{"href":"/auto/","label":"自动记录"}]}';"""
+    nav = """set $honeycomb_nav '{"home":"/hive/","timer":"/hive/","tabs":[{"href":"/hive/","label":"任务"}]}';"""
     assert nav in nginx and nav in hand
 
 

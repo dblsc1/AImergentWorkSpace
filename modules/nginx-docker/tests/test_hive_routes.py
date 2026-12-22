@@ -65,3 +65,27 @@ def test_compose_mounts_pet_volume_read_only_and_declares_it() -> None:
     text = COMPOSE.read_text(encoding="utf-8")
     assert re.search(r"^  honeycomb_pets_data:", text, re.M)
     assert "- honeycomb_pets_data:/usr/share/nginx/html/hive-pets:ro" in text
+
+
+# ── 待批准页、自动记录页退役（gateway.v1 第十二节；hive.stage.v1「三十八」） ──
+
+@pytest.mark.parametrize("base", ["/", "/Cockpit/"])
+@pytest.mark.parametrize("uri", ["assistant", "assistant/", "assistant/index.html", "assistant/rules.js",
+                                 "auto", "auto/", "auto/auto.html", "auto/tiers.js"])
+def test_retired_pages_redirect_to_hive_whatever_the_path(base: str, uri: str) -> None:
+    body = _pick(base, base + uri)
+    assert f"return 302 {base}hive/;" in body
+    assert "alias" not in body            # 不再挂旧页面的目录
+
+
+@pytest.mark.parametrize("base", ["/", "/Cockpit/"])
+def test_top_bar_has_only_the_task_tab(base: str) -> None:
+    text = TEMPLATE.read_text(encoding="utf-8").replace("${HONEYCOMB_BASE_PATH}", base)
+    nav = re.search(r"set \$honeycomb_nav '(\{.*\})';", text).group(1)
+    assert nav == f'{{"home":"{base}hive/","timer":"{base}hive/","tabs":[{{"href":"{base}hive/","label":"任务"}}]}}'
+
+
+def test_gateway_image_and_compose_no_longer_carry_the_retired_pages() -> None:
+    dockerfile = (ROOT / "release" / "web.Dockerfile").read_text(encoding="utf-8")
+    assert "modules/assistant" not in dockerfile and "html/auto" not in dockerfile
+    assert "modules/assistant" not in COMPOSE.read_text(encoding="utf-8")

@@ -73,6 +73,18 @@ def _statics(manifest: dict, base: str, where: Path) -> list[dict]:
     return out
 
 
+def _retired_pages(manifest: dict, where: Path) -> list[dict]:
+    """清单里的 `retired_pages:`：退役的页面前缀 → 要 302 去的页面（gateway.v1 第十二节）。"""
+    out = []
+    for r in manifest.get("retired_pages") or []:
+        for key in ("prefix", "to"):
+            v = str(_req(r, key, where))
+            if not (v.startswith("/") and v.endswith("/")) or v == "/":
+                raise BadManifest(f"{where} 的 retired_pages.{key} 必须形如 /名字/，收到 {v!r}")
+        out.append({"prefix": str(r["prefix"]), "to": str(r["to"])})
+    return out
+
+
 def emit(root: Path, plan: dict, out: Path) -> tuple[list[Path], dict]:
     """返回 (生成的文件, 额外元数据)。
 
@@ -87,6 +99,7 @@ def emit(root: Path, plan: dict, out: Path) -> tuple[list[Path], dict]:
     tabs: list[dict] = []
     routes: list[dict] = []
     statics: list[dict] = []     # 静态目录：挂进 web，由 nginx 直接 serve
+    retired: list[dict] = []     # 退役的页面前缀：302 到别处，不挂目录
     needs_mongo = False
     sources: list[str] = []
     extra_nets: list[str] = []   # 模块声明的额外网络（如 honeycomb-agent-net，gateway.v1 第八节）
@@ -104,6 +117,7 @@ def emit(root: Path, plan: dict, out: Path) -> tuple[list[Path], dict]:
         m = _load(mf)
         sources.append(str(mf.relative_to(root)))
         statics += _statics(m, f"modules/{name}", mf)
+        retired += _retired_pages(m, mf)
         if m.get("kind") == "static":
             # 纯前端：没有进程可起，只有一个目录要挂。顶栏据此出页签。
             tabs.append({"module": name, "label": str(m.get("summary", name)).split("。")[0]})
@@ -341,7 +355,7 @@ def emit(root: Path, plan: dict, out: Path) -> tuple[list[Path], dict]:
     )
 
     nf = out / "nginx" / "templates" / "default.conf.template"
-    nf.write_text(_nginx(routes, statics, gate, sources), encoding="utf-8")
+    nf.write_text(_nginx(routes, statics, gate, sources, retired), encoding="utf-8")
     meta = {"requires": sorted(req_set), "tabs": tabs, "stubs": stub_ids}
     if auto_gate:
         meta["auto_included"] = [auto_gate]
@@ -399,7 +413,7 @@ def _bridge_route(i: int, r: dict, gate: bool) -> list[str]:
     ]
 
 
-def _nginx(routes: list[dict], statics: list[dict], gate: bool, sources: list[str]) -> str:
+def _nginx(routes: list[dict], statics: list[dict], gate: bool, sources: list[str], retired: list[dict] | None = None) -> str:
     homes = [st["prefix"] for st in statics if st["home"]]
     if len(homes) > 1:
         raise BadManifest(f"多个静态目录都声明了 home: true：{homes}——`/` 只能跳一个地方")
@@ -525,6 +539,10 @@ def _nginx(routes: list[dict], statics: list[dict], gate: bool, sources: list[st
             else "        try_files $uri $uri/ =404;",
             "    }",
         ]
+    for r in retired or []:
+        L += ["", f"    # 退役的页面（gateway.v1 第十二节）：任何路径临时跳转（302）到 {r['to']}，目标页自己过门。",
+              f"    location = {_b(r['prefix'].rstrip('/'))} {{ return 302 {_b(r['to'])}; }}",
+              f"    location {_b(r['prefix'])} {{ return 302 {_b(r['to'])}; }}"]
     for i, r in enumerate(routes):
         if r.get("prefix") in ("/api/auth/",):
             continue          # 门自己那条上面已经写了

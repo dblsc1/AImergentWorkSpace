@@ -25,7 +25,7 @@ docker compose down -v    # 停 + 删数据（mongo 与账号文件的 named vol
 
 - `nexus-core`、`auth`（auth.gate.v1 占位实现：共享口令 / 账号+密码，账号文件在
   named volume `honeycomb_auth_data`）、`mongo`、`web`（nginx）四个服务。
-  `web` 另外只读挂载三个前端目录：`/hive/`（任务蜂巢，`/` 跳这里）、`/ring/`（计时台）与 `/assistant/`（待批准）；`/auto/`（自动记录：检测设置、分类规则）是 assistant 目录的第二个入口（`auto.html`），同一个目录挂两次。
+  `web` 另外只读挂载两个前端目录：`/hive/`（任务蜂巢，`/` 跳这里）与 `/ring/`（计时台）；`/assistant/`（待批准）与 `/auto/`（自动记录）已退役，两个前缀下的任何路径都 302 到 `/hive/`。
 - v0.3 起另有 `mcp`（只读 MCP 工具，`contracts/mcp.tools.v1`）与 `agent`（聊天后端，`contracts/agent.chat.v1`，
   「待批准」页的「AI 对话」；聊天记录在 named volume `honeycomb_agent_data`）。
   **v0.4 起 `agent` 是可选服务，缺省不起**（compose profile `agent`；主路径是用户自己的 AI CLI 接 MCP）：
@@ -35,7 +35,7 @@ docker compose down -v    # 停 + 删数据（mongo 与账号文件的 named vol
   两者与网关同在内网 `honeycomb-agent-net`；`agent` 不在 `honeycomb-net` 上，读数据只能经 MCP。
   `test/agent.yml` + `test/agent.sh` 是 CI「agent 测试」：真 opencode、假模型、假 MCP，不要密钥（job 里设了 `COMPOSE_PROFILES=agent`）。
   `smoke.sh` 缺省按「聊天关」核对（`/api/agent/health` 回 502）；`HONEYCOMB_SMOKE_AGENT=1` 按「聊天开」核对。
-- 登录门接在 `/api/`、`/hive/`、`/ring/`、`/assistant/`、`/auto/` 前面：未登录一律跳 `/login/`，
+- 登录门接在 `/api/`、`/hive/`、`/ring/` 前面：未登录一律跳 `/login/`，
   登录页来自 `contracts/auth.gate.v1/stub/web/`。
 - `web` 的配置是 envsubst 模板 `nginx/templates/default.conf.template`，共用
   `../modules/nginx-docker/` 里的门片段、顶栏注入片段与静态资源。顶栏由网关注入

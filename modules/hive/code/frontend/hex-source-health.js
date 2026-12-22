@@ -10,7 +10,7 @@
     window_wayland: { text: "Wayland 桌面读不到窗口", fix: "改用 awatcher（替代 aw-watcher-window）；GNOME 还要装扩展 Focused Window D-Bus。", links: [{ label: "awatcher", url: "https://github.com/2e3s/awatcher" }, { label: "Focused Window D-Bus", url: "https://extensions.gnome.org/extension/5592/" }] },
     afk_missing: { text: "没有离开检测", fix: "启动 aw-watcher-afk（awatcher 已包含）。", links: [{ label: "记录器说明", url: "https://docs.activitywatch.net/en/latest/watchers.html" }] },
     web_extension_missing: { text: "看不到浏览器里的网页", fix: "给浏览器装 ActivityWatch 网页记录扩展。", links: [{ label: "Chrome", url: "https://chromewebstore.google.com/detail/activitywatch-web-watcher/nglaklhklhcoonedhgnpgddginnjdadi" }, { label: "Firefox", url: "https://addons.mozilla.org/en-US/firefox/addon/aw-watcher-web/" }] },
-    titles_pseudonymized: { text: "窗口标题已换成代号，没法按标题归类", fix: "在「自动记录」的隐私里把标题改成保留，或只按程序归类。", links: [] },
+    titles_pseudonymized: { text: "窗口标题已换成代号，没法按标题归类", fix: "在蜂巢页右上角「设置」→「活动检测」的隐私清洗里把标题改成保留，或只按程序归类。", links: [] },
     terminal_title_no_path: { text: "终端标题里没有目录", fix: "用连接脚本的终端标题，让标题带上当前目录。", links: [] }
   };
 
