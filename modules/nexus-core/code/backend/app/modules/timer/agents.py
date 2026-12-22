@@ -29,13 +29,13 @@ from __future__ import annotations
 import unicodedata
 import uuid
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from ... import config
 from ..events import service as events_service
 from ..events.schemas import SPEC
 from ..planner import service as planner_service
-from ..planner.errors import InvalidInputError, NotFoundError
+from ..planner.errors import InvalidInputError, NotFoundError, UnprocessableError
 from . import repo
 from .agent_liveness import AGENT_HEARTBEAT_SECONDS, mark_expired
 from .agent_segments import segments_of
@@ -74,6 +74,10 @@ def ts(raw: str) -> datetime:
     """存进 agent_runs 的时刻一律带偏移（startedAt 服务端盖、相位的 at 入口已校验）。"""
     return datetime.fromisoformat(raw)
 
+
+#: v2.64 ``start`` 的 ``startedAt``：超前容差同相位的 ``at``；最多往前填这么久
+START_SKEW = timedelta(seconds=300)
+START_BACKDATE_MAX = timedelta(hours=24)
 
 #: v2.63 用量的四个数（``agent.lane.v1``「用量」）
 USAGE_FIELDS = ("input", "cachedInput", "output", "reasoningOutput")
@@ -238,8 +242,11 @@ def start(
     beat_source: str | None = None,
     unverified: bool = False,
     anonymous: bool = False,
+    started_at: str | None = None,
 ) -> tuple[dict, bool]:
     """开一个代理运行。**不碰 timer_state，不关任何在跑的运行。**
+
+    ``started_at``（v2.64）：适配器晚知道这条运行时给的真正开始时刻；不给 = 收到请求的此刻。
 
     返回 ``(响应, 是否新开)``：带 ``clientKey`` 且同租户同 key 的运行还在跑时回原来那个（v2.4）。
     ``unverified``（v2.19）= 这个请求什么凭据都没带：不采用它给的任务 / 项目 / match，clientKey 另起名字空间。"""
@@ -251,6 +258,7 @@ def start(
     if unverified:
         # 任务 / 项目存不存在会从状态码漏出去；match 会把人的窗口认到一个没验证的调用方头上
         task_id = project_id = match = None
+        started_at = None  # 同理不采用没验证的调用方给的开始时刻
     if anonymous:
         client_key = (ANON_KEY_PREFIX if unverified else LOCAL_ANON_KEY_PREFIX) + client_key if client_key else None
     elif client_key and client_key.startswith((ANON_KEY_PREFIX, LOCAL_ANON_KEY_PREFIX)):
@@ -289,6 +297,18 @@ def start(
     if unverified and repo.count_unverified_agent_runs(user) >= MAX_ANONYMOUS_RUNS:
         raise TooManyAnonymousRunsError(f"同时在跑的匿名代理运行已到上限（{MAX_ANONYMOUS_RUNS} 个），稍后再试")
 
+    started_str = right_now.isoformat()
+    if started_at is not None:  # v2.64：往前填开始时刻。只对新开的运行有意义（上面认到原运行的已经返回）
+        at = ts(started_at)  # 入口已校验带偏移
+        if at > right_now + START_SKEW:
+            raise UnprocessableError(f"startedAt 超前服务端时钟 300 秒以上：{started_at!r}")
+        # 不发心跳的运行，遗忘超时从 startedAt 起算：填得比它还早，开出来就是一条已经超时的运行，不收
+        back = START_BACKDATE_MAX if heartbeat else min(START_BACKDATE_MAX, timedelta(hours=config.settings.agent_run_timeout_hours))
+        if at < right_now - back:
+            raise UnprocessableError(f"startedAt 早于此刻 {back.total_seconds() / 3600:g} 小时以上：{started_at!r}")
+        if at < right_now:  # 超前但在容差内的当此刻
+            # 存成 UTC 的写法，同服务端自己记的时刻：lastSeenAt 的单调（repo._seen_max）与按开始排序都是比字符串
+            started_str = at.astimezone(timezone.utc).isoformat()
     run = {
         "user": user,
         "runId": f"run_{uuid.uuid4().hex[:12]}",
@@ -298,8 +318,8 @@ def start(
         "agent": agent,
         "tool": tool,
         "model": model,
-        "startedAt": right_now.isoformat(),
-        "lastSeenAt": right_now.isoformat(),  # v2.18：start / phase / heartbeat 都更新它
+        "startedAt": started_str,
+        "lastSeenAt": right_now.isoformat(),  # v2.18：start / phase / heartbeat 都更新它（往前填开始时刻不影响它）
         **({"heartbeat": True} if heartbeat else {}),  # 声明会发心跳：活性规则只管这样的运行
         **({"beatSource": beat_source} if beat_source else {}),
     }
