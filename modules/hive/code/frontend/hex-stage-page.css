@@ -134,7 +134,7 @@ video.st-art { position: absolute; max-width: none; max-height: none; height: 80
 .st-lamp { display: none; position: absolute; right: 1px; top: 18px; width: 9px; height: 9px; border-radius: 50%; pointer-events: none; z-index: 1; }
 .st-pet[data-lamp="busy"] .st-lamp, .st-pet[data-lamp="done"] .st-lamp { display: block; background: #22B35E; box-shadow: 0 0 0 1.5px var(--panel), 0 0 6px #22B35E; }
 .st-pet[data-lamp="busy"] .st-lamp { animation: st-lamp-blink 1s steps(1, end) infinite; }
-@keyframes st-lamp-blink { 50% { opacity: .15; box-shadow: none; } }
+@keyframes st-lamp-blink { 50% { opacity: .15; } }   /* 只动透明度：带上 box-shadow 每闪一下整页重画一帧 */
 .st-pet[data-lamp="alert"] .st-lamp { display: grid; place-items: center; width: 15px; height: 15px; right: -2px; top: 15px; background: var(--danger); color: #fff;
   box-shadow: 0 0 0 1.5px var(--panel); animation: st-lamp-pulse 1s ease-in-out infinite; }
 .st-pet[data-lamp="alert"] .st-lamp::before { content: "!"; font: 800 11px/1 system-ui, sans-serif; font-style: normal; }

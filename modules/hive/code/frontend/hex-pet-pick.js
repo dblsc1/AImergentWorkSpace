@@ -197,7 +197,15 @@
     return { x: s[0] * w * k, y: s[1] * h * k };
   }
 
-  var api = { stateOf: stateOf, lastWorkedAt: lastWorkedAt, withCurrentRuns: withCurrentRuns, moodList: moodList, BORED_MS: BORED_MS, SLACK_MS: SLACK_MS, SLEEP_MS: SLEEP_MS, HOME_MS: HOME_MS, restSlot: restSlot, hexEdgeDistance: hexEdgeDistance, MAX_PETS: MAX_PETS, DEFAULT_PACK: DEFAULT_PACK, DEFAULT_PACKS_BY_TOOL: DEFAULT_PACKS_BY_TOOL, moodOf: moodOf, packOf: packOf, pickWorkers: pickWorkers, pickIdle: pickIdle, isLoose: isLoose, slotPos: slotPos, assignSlots: assignSlots, rhythm: rhythm, lampOf: lampOf, tempList: tempList, CYCLE_MS: CYCLE_MS,
+  // 动作文件取哪一份（desktop.pet.v1「三·6」）：包的 variants 里有 360p，就取 360p/ 下的小版——蜂巢上的小人只有 80px 高，
+  // 原版 1280×720 是白解码。big = 大立绘，取原版；bad = 读不到的小版（"360p/…" → true），取原版
+  var SMALL = "360p";
+  function clipFile(pack, file, big, bad) {
+    var small = SMALL + "/" + file;
+    return !big && pack && Array.isArray(pack.variants) && pack.variants.indexOf(SMALL) >= 0 && !(bad && bad[small]) ? small : file;
+  }
+
+  var api = { clipFile: clipFile, stateOf: stateOf, lastWorkedAt: lastWorkedAt, withCurrentRuns: withCurrentRuns, moodList: moodList, BORED_MS: BORED_MS, SLACK_MS: SLACK_MS, SLEEP_MS: SLEEP_MS, HOME_MS: HOME_MS, restSlot: restSlot, hexEdgeDistance: hexEdgeDistance, MAX_PETS: MAX_PETS, DEFAULT_PACK: DEFAULT_PACK, DEFAULT_PACKS_BY_TOOL: DEFAULT_PACKS_BY_TOOL, moodOf: moodOf, packOf: packOf, pickWorkers: pickWorkers, pickIdle: pickIdle, isLoose: isLoose, slotPos: slotPos, assignSlots: assignSlots, rhythm: rhythm, lampOf: lampOf, tempList: tempList, CYCLE_MS: CYCLE_MS,
     CLICK_PX: CLICK_PX, STAY_MS: STAY_MS, pressKind: pressKind, clickCounts: clickCounts, pickClip: pickClip, clickClip: clickClip, walkBack: walkBack, meetClip: meetClip, meetSpot: meetSpot };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else window.NexusTableHexPetPick = api;

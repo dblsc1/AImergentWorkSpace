@@ -215,6 +215,7 @@ Release 附件（连接脚本用的文件名）：`ai-detector-<tag>-<os>-<arch>
 | 2026-11-08 | v1（追加） | 桌宠安装包 mac-arm64 改在 macos-15 runner 上打（macos-14 起不来） |
 | 2026-11-12 | v1（追加） | 静态形象包与包清单 `index.json`（「三·5」）；ZipZipPipe 另外 6 个角色的立绘 |
 | 2026-11-12 | v1（追加） | 静态形象清单可有多个来源；`pack.json` / `index.json` 追加 `backdrop`；MiniMax 换成 ApprenTice 的 Q 版（「三·5」追加） |
+| 2026-12-22 | v1（追加） | 动作的小版：包目录 `360p/` 与 `pack.json` 的 `variants`（「三·6」） |
 
 ## 七、桌宠安装包
 
@@ -247,3 +248,11 @@ Release 附件（连接脚本用的文件名）：`ai-detector-<tag>-<os>-<arch>
 - `manifest-stills.json` 是一组来源，每个来源一个仓库的固定提交（各自的主地址与镜像）。
 - 第二个来源：<https://github.com/Apprentice-Geo/AI-Fanworks> `80d0cd91dc188a6950243e901b45dc5f5d26f029` 的 `ApprenTice/AI-Girls-and-Chibis/MiniMax-Chibi.png`，CC BY-NC-SA 4.0，署名 ApprenTice、原作 ZipZipPipe。`minimax` 改用这张 Q 版，不再用立绘。Mistral、Llama、混元、Seed 没找到 Q 版，仍是立绘。
 - 静态形象包的 `pack.json` 与 `index.json` 的那一行追加可选 `backdrop`：缺省 = 纯色底；`"gradient"` = 渐变底（页面换一种抠法，`hive.stage.v1`「十一」6）。
+
+## 三·6 动作的小版（规范性，2026-12-22 追加，仓主 2026-12-05 定）
+
+- **小版** = 宠物包目录下的 `360p/` 子目录，放与原版同名的动作文件，画面 640×360，仍是带透明通道的 webm。例：`pets/claude/360p/写代码.webm`。
+- `pack.json` 追加可选 `"variants": ["360p"]`。只有 `moods` 里列出的每一段都有小版时才写这一项；缺一段就不写。以后别的尺寸 = 数组里多一个目录名。
+- 读方：`variants` 里有 `360p` 时，画得小的地方取 `360p/<文件名>`，画得大的地方取原版；小版读不到就换回原版。哪里算小、哪里算大见 `hive.stage.v1`「三十六」。不认识 `variants` 的读方照旧用原版。桌宠程序本版只用原版。
+- 小版由我们从「三·2」固定提交的原版预先转好，放在本仓的 GitHub Release 上，不在用户机器上转码。原版本来就是 640×360 的包（DeepSeek 娘）不做小版。
+- 许可：小版是改编，按「三·2」同样以 CC BY-NC-SA 4.0 发，署名不变。
