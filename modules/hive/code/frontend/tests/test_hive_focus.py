@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import contextlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import functools
 import http.server
 import json
@@ -118,6 +118,19 @@ class Hive:
         return self.page.eval_on_selector_all(".hex-cell.is-live-focus", "ns => ns.map(n => n.dataset.projectId)")
 
 
+#: 假时钟从固定的时刻起、停在固定的时刻。页面上不少内容按分钟取整（标尺、时刻文字）：起点跟着真实时间走，
+#: 用例里推进的那几秒有时正好跨过整分，同一条用例就时过时不过（CI 的「ring 前端测试」长期时红时绿的原因）。
+#: 起点紧挨着整分之后：夹具桩数据的那一刻、停下的那一刻、用例里推进的头五十秒都在同一分钟里。
+CLOCK_START = datetime(2026, 11, 12, 10, 30, 1, tzinfo=timezone(timedelta(hours=8)))
+CLOCK_PAUSE = CLOCK_START + timedelta(seconds=8)
+
+
+def pause_clock(page: Page) -> None:
+    """停在 CLOCK_PAUSE；页面加载慢到已经过了那一刻（时钟不能往回拨），就停在此刻之后 1 秒。"""
+    now = datetime.fromtimestamp(page.evaluate("() => Date.now()") / 1000, timezone.utc)
+    page.clock.pause_at(max(CLOCK_PAUSE, now + timedelta(seconds=1)))
+
+
 @contextlib.contextmanager
 def open_hive(browser: Browser, base: str, *, width: int = 1280, height: int = 900, theme: str = "light",
               reduced_motion: str | None = None, helper: bool = True, fake_clock: bool = True,
@@ -126,7 +139,7 @@ def open_hive(browser: Browser, base: str, *, width: int = 1280, height: int = 9
                                   reduced_motion=reduced_motion)
     page = context.new_page()
     if fake_clock:
-        page.clock.install()
+        page.clock.install(time=CLOCK_START)
     hive = Hive(page)
     page.route("**/api/core/**", hive.route)
     if setup:
@@ -142,7 +155,7 @@ def open_hive(browser: Browser, base: str, *, width: int = 1280, height: int = 9
     page.wait_for_selector(".hex-cell[data-project-id=p_math]")
     page.evaluate("t => document.documentElement.setAttribute('data-theme', t)", theme)
     if fake_clock:
-        page.clock.pause_at(datetime.fromtimestamp(page.evaluate("() => Date.now()") / 1000 + 1, timezone.utc))
+        pause_clock(page)
     try:
         yield hive
         assert errors == [], errors

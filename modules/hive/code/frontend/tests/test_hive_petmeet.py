@@ -53,11 +53,11 @@ def test_human_walks_beside_the_watched_pet_and_both_play_a_greeting_clip(browse
 
 
 def test_no_more_attend_the_human_goes_back_and_the_pet_returns_to_its_rhythm(browser, base) -> None:  # noqa: F811
-    with open_stage(browser, base, setup=lambda st: _watching(st, 3), pets=VIDEO_PACKS, hold_webm=True) as st:
+    with open_stage(browser, base, setup=lambda st: _watching(st, 10), pets=VIDEO_PACKS, hold_webm=True) as st:   # 夹具停钟到这里约 20 秒：attend 给 10 秒，过期在第 25 秒
         _settle_in(st)
         assert _meets(st)
         for _ in range(4):
-            st.poll()                    # 15 秒后 attend 过期
+            st.poll()                    # 再过 22 秒：attend 结束满 15 秒，过期
         st.page.clock.run_for(1200)
         assert not _meets(st)
         assert "flip" not in (st.page.locator(PET).get_attribute("class") or "")

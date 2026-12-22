@@ -26,9 +26,9 @@ from dataclasses import dataclass
 from . import repo
 from .errors import InvalidInputError
 from .schemas import (
-    ProjectCreate, ProjectUpdate,
-    TaskCreate, TaskUpdate,
-    ZoneCreate, ZoneUpdate,
+    ProjectCreate, ProjectOut, ProjectUpdate,
+    TaskCreate, TaskOut, TaskUpdate,
+    ZoneCreate, ZoneOut, ZoneUpdate,
 )
 
 TYPES: tuple[str, ...] = ("zones", "projects", "tasks")
@@ -61,6 +61,16 @@ UPDATE_FIELDS: dict[str, tuple[str, ...]] = {
     "zones": _fields_of(ZoneUpdate),
     "projects": _fields_of(ProjectUpdate),
     "tasks": _fields_of(TaskUpdate),
+}
+
+#: 库里的老对象可能没有后来才加的字段（如 v2.55 的 ``canceled``）；读接口给出的是 ``*Out`` 的缺省值。
+#: 比较时缺的字段也按这个缺省值算——不然把读到的对象原样导回来，每个都多出一条空改动。
+_READ_DEFAULTS: dict[str, dict] = {
+    type_: {
+        name: info.get_default(call_default_factory=True)
+        for name, info in model.model_fields.items() if not info.is_required()
+    }
+    for type_, model in (("zones", ZoneOut), ("projects", ProjectOut), ("tasks", TaskOut))
 }
 
 
@@ -113,7 +123,7 @@ def _plan_update(
         if field not in item:
             continue
         new_value = item[field]
-        if new_value != existing.get(field):
+        if new_value != existing.get(field, _READ_DEFAULTS[type_].get(field)):
             changed[field] = new_value
     if not changed:
         return None
