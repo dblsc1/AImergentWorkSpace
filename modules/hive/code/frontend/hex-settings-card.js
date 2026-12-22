@@ -197,7 +197,7 @@
     }
     form.addEventListener("submit", function (ev) {
       ev.preventDefault();
-      var scope = (form.querySelector('input[name="hs-scope"]:checked') || {}).value || "read";
+      var scope = (form.querySelector('input[name="hs-scope"]:checked') || {}).value || "write";
       mint.disabled = true; forget(); say(tokMsg, "");
       request(AUTH + "tokens", "POST", { scope: scope, name: name.value.trim() }).then(function (r) {
         mint.disabled = false;
