@@ -13,9 +13,10 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # 按改动范围决定跑哪些 job（tools/ci_changed_areas.py）。只改文档：下面的 job 全跳过，这一轮几秒钟结束；
-  # 只改一个模块：只跑它自己的测试；动了构建文件、组装、契约的占位实现：把要起容器的那几个 job 带上；
-  # 认不出的路径全跑。合并之后分支上的那一轮（push）照旧全跑，是兜底：PR 上被跳过的 job 在那里都会跑到。
+  # 按改动范围决定跑哪些 job（tools/ci_changed_areas.py）。只改根目录的 .md 与 docs/：下面的 job 全跳过，这一轮十几秒结束；
+  # 只改一个后端模块：只跑它自己的测试；改前端模块：页面测试加安装器加起容器的几个 job；
+  # 动了构建文件、deploy/、release/、tools/、contracts/ 的实现：把安装器和起容器的 job 带上；认不出的路径全跑。
+  # 合并之后分支上的那一轮（push）照旧全跑，是兜底：PR 上被跳过的 job 在那里都会跑到。
   changed-areas:
     name: 改了哪些
     runs-on: ubuntu-latest

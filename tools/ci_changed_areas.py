@@ -15,22 +15,31 @@ from pathlib import PurePosixPath
 
 AREAS = ("nexus", "mcp", "agent", "pages", "ai_detector", "installer", "assembly")
 
-#: 模块目录 → 组。前端几个模块互相借静态文件（顶栏、共享的泳道脚本、宠物清单），所以归同一组「页面」。
+#: 前端几个模块互相借静态文件（顶栏、共享的泳道脚本、宠物清单、设计 tokens），所以一起跑「页面」。
+#: 安装器的测试核对这些目录里的文件在不在；组装冒烟核对页面引用的每个静态文件取得到——两组都带上
+#: （页面测试本来就要三分多钟，带上起容器的那几个 job 不多等）。
+FRONTEND = {"pages", "installer", "assembly"}
+
+#: 目录前缀 → 组，从上往下取第一个对上的。
 MODULE_AREAS = {
     "modules/nexus-core/": {"nexus"},
     "modules/mcp/": {"mcp"},
     "modules/agent/": {"agent"},
-    "modules/ai-detector/": {"ai_detector"},
-    "modules/hive/": {"pages"},
-    "modules/ring/": {"pages"},
-    "modules/assistant/": {"pages"},
-    "modules/desktop-pet/": {"pages", "installer"},
-    "modules/nginx-docker/": {"pages", "installer", "assembly"},
+    "modules/ai-detector/": {"ai_detector", "mcp"},   # mcp 的测试读 ai-detector/health.go
+    "modules/hive/": FRONTEND,
+    "modules/ring/": FRONTEND,
+    "modules/assistant/": FRONTEND,
+    "modules/desktop-pet/": FRONTEND,
+    "modules/nginx-docker/": FRONTEND,
+    "contracts/design": FRONTEND,                     # 设计 tokens（.md 与 .css）：「ring 令牌兜底」读它
     "contracts/": {"installer", "assembly"},
     "tools/": {"installer", "assembly"},
     "deploy/": {"installer", "assembly", "agent"},
     "release/": {"installer", "assembly", "agent"},
 }
+
+#: GitHub 的「PR 改动文件」接口最多给 3000 个：到了这个数清单可能不全，全跑。
+FILE_LIST_CAP = 3000
 
 #: 这些文件决定镜像怎么构建、组装怎么生成：在哪个模块里都要把组装、安装器那几个 job 带上。
 BUILD_FILES = {"Dockerfile", "requirements.txt", "package.json", "package-lock.json", "go.mod", "go.sum", "module.yaml", "pyproject.toml"}
@@ -39,12 +48,14 @@ BUILD_FILES = {"Dockerfile", "requirements.txt", "package.json", "package-lock.j
 def areas_of(path: str) -> set[str] | None:
     """这个文件牵涉哪些组；空集 = 只是文档，不用跑；None = 认不出，全跑。"""
     name = PurePosixPath(path).name
+    at_root = "/" not in path
+    if path.startswith("docs/") or (at_root and (name.endswith(".md") or name in ("LICENSE", ".gitignore"))):
+        return set()  # 只有根目录的 .md 与 docs/ 算纯文档：别处的 .md 有测试在读（模块的契约文本、contracts/ 的契约）
     module = next((areas for prefix, areas in MODULE_AREAS.items() if path.startswith(prefix)), None)
-    in_module = path.startswith("modules/")
-    if path.startswith("docs/") or name in ("LICENSE", ".gitignore") or (name.endswith(".md") and not in_module):
-        return set()  # 模块目录里的 .md 不算：有的测试会读模块自己的契约文本
     if module is None:
         return None
+    if name.endswith(".md") and path.startswith("contracts/") and not path.startswith("contracts/design"):
+        return {"installer"}  # 契约文本：tools/install.py 从里面读 provides / consumes，tools 的测试也读
     found = set(module)
     if name in BUILD_FILES or name.endswith(".Dockerfile") or name.startswith("docker-compose"):
         found |= {"installer", "assembly"}
@@ -52,6 +63,8 @@ def areas_of(path: str) -> set[str] | None:
 
 
 def areas(paths: list[str]) -> dict[str, bool]:
+    if len(paths) >= FILE_LIST_CAP:
+        return dict.fromkeys(AREAS, True)
     wanted: set[str] = set()
     for path in paths:
         found = areas_of(path)

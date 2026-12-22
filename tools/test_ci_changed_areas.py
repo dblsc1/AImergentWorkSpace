@@ -18,14 +18,20 @@ def _on(*paths: str) -> set[str]:
 
 
 def test_documents_alone_run_nothing():
-    assert _on("README.zh-CN.md", "contracts/agent.lane.v1/contract.md", "docs/notes/a.png", "LICENSE") == set()
+    assert _on("README.zh-CN.md", "README.md", "docs/notes/a.png", "LICENSE") == set()
+
+
+def test_markdown_that_tests_read_is_not_a_document():
+    assert _on("contracts/agent.lane.v1/contract.md") == {"installer"}           # tools/install.py 与 tools 的测试读契约文本
+    assert _on("contracts/design-tokens-v1.md") == {"pages", "installer", "assembly"}   # 「ring 令牌兜底」读它
+    assert _on("release/NOTES.md") == {"installer", "assembly", "agent"}
+    assert _on("modules/nexus-core/module_docs/contract.md") == {"nexus"}
 
 
 def test_one_module_runs_only_its_own_group():
     assert _on("modules/nexus-core/code/backend/app/modules/timer/agents.py") == {"nexus"}
-    assert _on("modules/nexus-core/module_docs/contract.md") == {"nexus"}        # 模块里的 .md：有测试读它
-    assert _on("modules/hive/code/frontend/hex-agent-page.js", "modules/ring/x.js") == {"pages"}
-    assert _on("modules/ai-detector/main.go") == {"ai_detector"}
+    assert _on("modules/agent/code/backend/app.py") == {"agent"}
+    assert _on("modules/ai-detector/main.go") == {"ai_detector", "mcp"}          # mcp 的测试读 ai-detector/health.go
     assert _on("modules/mcp/code/server/app.py", "README.md") == {"mcp"}
 
 
@@ -35,7 +41,9 @@ def test_build_files_and_assembly_paths_bring_the_container_jobs_along():
     assert _on("release/web.Dockerfile") == {"installer", "assembly", "agent"}
     assert _on("deploy/nginx/templates/default.conf.template") == {"installer", "assembly", "agent"}
     assert _on("contracts/auth.gate.v1/stub/auth_stub.py") == {"installer", "assembly"}
-    assert _on("modules/nginx-docker/static/navbar.js") == {"pages", "installer", "assembly"}
+    for frontend in ("modules/nginx-docker/static/navbar.js", "modules/hive/code/frontend/mini.html", "modules/ring/x.js",
+                     "modules/assistant/code/frontend/auto.html", "modules/desktop-pet/manifest.json", "contracts/design/tokens.css"):
+        assert _on(frontend) == {"pages", "installer", "assembly"}, frontend
 
 
 def test_anything_unknown_runs_everything():
@@ -45,6 +53,8 @@ def test_anything_unknown_runs_everything():
     assert _on("modules/some-new-module/a.py") == everything
     assert _on("Makefile") == everything
     assert _on("README.md", "<<push：全跑>>") == everything
+    assert _on("install.sh") == everything and _on("notes/a.md") == everything
+    assert _on(*["README.md"] * changed.FILE_LIST_CAP) == everything   # 接口给到上限：清单可能不全
 
 
 def test_command_line_prints_one_line_per_group():
