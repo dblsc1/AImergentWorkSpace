@@ -65,6 +65,15 @@ def clock(monkeypatch):
     return pinned_clock(monkeypatch, datetime.now(timezone.utc).replace(microsecond=0))
 
 
+@pytest.fixture()
+def noon_clock(monkeypatch):
+    """钉在「本地今天中午 + 偏移（秒）」，不随真实时刻。往回铺几分钟以上、又要看「今天」的用例用它：
+    「今天」按 NEXUS_TZ 本地日在 0 点处断开，钉在真实此刻的话，本地 0 点后那几分钟到一小时内跑会被日界切掉。"""
+    from app.config import settings  # noqa: PLC0415
+
+    return pinned_clock(monkeypatch, datetime.now(settings.tz).replace(hour=12, minute=0, second=0, microsecond=0).astimezone(timezone.utc))
+
+
 def _track(client, on=True, device=DEV, headers=None, **privacy):
     body = {"schemaVersion": 1, "autoTrack": on, **({"privacy": privacy} if privacy else {})}
     resp = client.put(f"{API}/detector/settings", params={"deviceId": device}, json=body, headers=headers or {})

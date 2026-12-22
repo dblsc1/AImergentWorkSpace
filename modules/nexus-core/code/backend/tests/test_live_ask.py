@@ -7,20 +7,14 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from _onboarding_common import live_rec
 from _tier_common import API, BEARER, BLK, BR, TZ, db, day, upload
-from test_auto_track import DEV, B, pinned_clock, world  # noqa: F401 —— world 是 fixture
+from test_auto_track import DEV, B, world  # noqa: F401 —— world 是 fixture
+from test_auto_track import noon_clock as clock  # noqa: F401 —— 实时询问只看本地 0 点之后的停留，时钟钉在本地中午
 from test_caller_scope import READ, REPORT
 
 ASK, ANSWER = f"{API}/activity/live-ask", f"{API}/activity/live-ask/answer"
 APP, TITLE = "chrome", "figma.com · 首页改版"
 KEY = f"{APP} · {TITLE}"
 TERM = {"X-Nexus-Scope": "write", "Authorization": "Bearer t"}  # 非「人」
-
-
-@pytest.fixture()
-def clock(monkeypatch):
-    """钉在「本地今天中午 + 偏移」，不随真实时刻：实时询问只看本地 0 点之后的停留（「今天」在 0 点处断开），
-    往回铺一小时停留的用例在本地 0 点后一小时内跑会被日界切掉。"""
-    return pinned_clock(monkeypatch, datetime.now(TZ).replace(hour=12, minute=0, second=0, microsecond=0).astimezone(timezone.utc))
 
 
 @pytest.fixture(autouse=True)
