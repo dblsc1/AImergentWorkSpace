@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from test_hive_human_page import _day, _open
@@ -33,7 +34,8 @@ class Backend:
         self.rules_direct = rules_direct
         self.tokens_status, self.put_status = tokens_status, put_status
         self.calls: list[tuple[str, str, Any, str | None]] = []
-        page.route("**/api/auth/tokens**", self.auth)
+        # 用正则不用 "tokens**"：playwright 1.49（CI）里词尾的 ** 不跨 "/"，tokens/revoke 落不进桩，打到静态服务器上是 501
+        page.route(re.compile(r".*/api/auth/tokens(/revoke)?(\?.*)?$"), self.auth)
         self.devices = ["laptop", "desktop"] if devices is None else devices
         self.device_docs: dict[str, Any] = {"laptop": {**DETECTOR_DOC}, "desktop": None}
         page.route("**/api/core/detector/devices", lambda r: (self._log(r), self._reply(r, 200, {"devices": [{"deviceId": d} for d in self.devices]}))[1])
