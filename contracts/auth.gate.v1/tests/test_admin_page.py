@@ -32,16 +32,31 @@ class Fake:
         self.admin = True
         self.hold: str | None = None  # 要拦住的端点：release 之前不回
         self.held: list = []
+        self.bad_type: list[str] = []  # 没带 JSON Content-Type 的 POST
+        self.team_reply: tuple[int, str, str] | None = None  # GET team 的状态码、类型、正文
+        self.view_fail: tuple[int, str] | None = None
+        self.raw_fail: tuple[int, str] | None = None  # 非 JSON 的错误正文
+        self.hold_reads = False
+        self.reads: list = []
 
     def handle(self, route) -> None:
         req = route.request
         path = req.url.split("/api/auth/", 1)[1]
         body = json.loads(req.post_data) if req.post_data else None
         self.calls.append((req.method, path, body))
+        if req.method == "POST" and req.headers.get("content-type") != "application/json":
+            self.bad_type.append(path)
+        if req.method == "GET" and path == "team" and self.hold_reads:  # 当下的名单先拍照，释放时再回
+            self.reads.append((route, json.dumps({"ok": True, "members": self.members, "viewing": self.viewing})))
+            return
         if path == self.hold:  # 同步 API 的处理函数不能阻塞：先扣下，release() 时再回
             self.held.append((route, path, body))
             return
         self.answer(route, req.method, path, body)
+
+    def release_read(self, index: int) -> None:
+        route, body = self.reads[index]
+        route.fulfill(status=200, content_type="application/json", body=body)
 
     def release(self) -> None:
         self.hold = None
@@ -50,14 +65,21 @@ class Fake:
         self.held = []
 
     def answer(self, route, method: str, path: str, body) -> None:
+        if method == "GET" and path == "team" and self.team_reply:
+            status, kind, text = self.team_reply
+            return route.fulfill(status=status, content_type=kind, body=text)
         if method == "GET" and path == "team" and not self.admin:
             return self._json(route, 403, {"ok": False, "error": "not_team_admin"})
         if method == "GET" and path == "team":
             return self._json(route, 200, {"ok": True, "members": self.members, "viewing": self.viewing})
+        if path == "team/view" and self.view_fail:
+            return self._json(route, self.view_fail[0], {"ok": False, "error": self.view_fail[1]})
         if path == "team/view":
             who = next((m for m in self.members if m["id"] == (body or {}).get("user")), None)
             self.viewing = {"id": who["id"], "name": who["name"]} if who else None
             return route.fulfill(status=204)
+        if self.raw_fail:
+            return route.fulfill(status=self.raw_fail[0], content_type="text/html", body=self.raw_fail[1])
         if self.fail:
             return self._json(route, self.fail[0], {"ok": False, "error": self.fail[1]})
         if path == "team/accounts":
@@ -114,6 +136,7 @@ def make_page(browser, site):
 
     yield make
     for pg in opened:
+        assert pg.fake.bad_type == []
         pg.close()
 
 
@@ -126,19 +149,22 @@ def card(page, name: str):
     return page.locator("#people .person", has=page.locator("h3", has_text=re.compile(f"^{name}$")))
 
 
+def frame_url(page) -> str:
+    page.wait_for_timeout(150)
+    return page.evaluate("document.getElementById('frame').contentWindow.location.href")
+
+
 def go_staff(page) -> None:
     page.click("#go-staff")
     page.wait_for_selector("#staff:not([hidden])")
 
 
-def test_error_lines_and_row_model(page) -> None:
+def test_error_lines(page) -> None:
     assert page.evaluate("TeamPage.errorLine(409, 'name_taken')") == "这个账号已经有了"
     assert page.evaluate("TeamPage.errorLine(422, 'weak_password')") == "密码至少 8 位"
     assert page.evaluate("TeamPage.errorLine(422, 'bad_name')").startswith("账号只能用小写字母")
     assert page.evaluate("TeamPage.errorLine(0)") == "网络请求失败"
     assert page.evaluate("TeamPage.errorLine(500, 'surprise')") == "没成功（HTTP 500）"
-    assert page.evaluate("TeamPage.rowOf({id: 'u', name: 'x', disabled: true})") == {"id": "u", "name": "x", "statusText": "已停用", "toggle": "启用"}
-    assert page.evaluate("TeamPage.rowOf({id: 'u', name: 'x', disabled: false})")["toggle"] == "停用"
 
 
 def test_default_view_is_overview_with_three_numbers_and_table(page) -> None:
@@ -258,13 +284,13 @@ def test_look_at_hive_posts_the_view_shows_the_iframe_and_the_pill_and_stop_retu
     page.locator("#table-rows tr").nth(0).locator("button").click()
     page.wait_for_selector("#hive-view:not([hidden])")
     assert page.fake.posts("team/view") == [{"user": "u_b"}] and page.url.endswith("#hive")
-    assert "/hive/" in page.get_attribute("#frame", "src")
+    assert "/hive/" in frame_url(page)
     assert page.inner_text("#title") == "bob" and page.inner_text("#viewing-pill") == "正在看 bob"
     assert page.locator("#body").is_hidden() and page.locator("#rail").is_visible()
     page.click("#stop-view")
     page.wait_for_selector("#hive-view", state="hidden")
     assert page.fake.posts("team/view")[-1] == {} and page.url.endswith("#staff")
-    assert page.locator("#viewing-pill").is_hidden() and page.get_attribute("#frame", "src") == "about:blank"
+    assert page.locator("#viewing-pill").is_hidden() and frame_url(page) == "about:blank"
 
 
 def test_look_at_hive_works_from_the_staff_card_too(page) -> None:
@@ -284,7 +310,7 @@ def test_disabling_the_viewed_member_stops_viewing_and_returns_to_staff(page) ->
     card(page, "bob").locator("button", has_text="停用").click()
     page.wait_for_function("() => document.querySelector('#viewing-pill').hidden")
     assert page.fake.posts("team/accounts/disable") == [{"user": "u_b"}] and page.fake.posts("team/view")[-1] == {}
-    assert page.locator("#hive-view").is_hidden() and page.get_attribute("#frame", "src") == "about:blank" and page.url.endswith("#staff")
+    assert page.locator("#hive-view").is_hidden() and frame_url(page) == "about:blank" and page.url.endswith("#staff")
 
 
 def test_hive_with_nobody_viewed_goes_to_staff(make_page) -> None:
@@ -347,21 +373,188 @@ def test_not_a_team_admin_shows_one_card_with_logout(make_page) -> None:
     assert pg.locator("#rail").is_hidden() and pg.locator("#main").is_hidden()
     pg.click("#denied-logout")
     pg.wait_for_url(re.compile(r".*/login/$"))
-    assert pg.fake.posts("logout") == [None]
+    assert pg.fake.posts("logout") == [{}]
 
 
 def test_logout_posts_and_goes_to_login(page) -> None:
     page.click("#logout")
     page.wait_for_url(re.compile(r".*/login/$"))
-    assert page.fake.posts("logout") == [None]
+    assert page.fake.posts("logout") == [{}]
 
 
-@pytest.mark.parametrize("hash_", ["", "#staff"])
+@pytest.mark.parametrize("hash_", ["", "#staff", "#hive"])
 def test_no_horizontal_scroll_at_390px(make_page, hash_) -> None:
     pg = make_page(width=390, height=844, hash_=hash_)
     pg.fake.members.append({"id": "u_l", "name": "a-very-long-account-name-that-keeps-going-and-going", "disabled": False})
     pg.reload()
     pg.wait_for_selector("#rail:not([hidden])")
+    if hash_ == "#hive":
+        pg.fake.viewing = {"id": "u_l", "name": "a-very-long-account-name-that-keeps-going-and-going"}
+        pg.reload()
+        pg.wait_for_selector("#rail:not([hidden])")
+        pg.evaluate("location.hash = '#hive'")
+        pg.wait_for_selector("#hive-view:not([hidden])")
+        assert pg.locator("#title").bounding_box()["width"] > 120 and pg.locator("#stop-view").is_visible()
     assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     assert pg.evaluate("[...document.querySelectorAll('body *')].every(e => e.getBoundingClientRect().width === 0 || e.closest('#body, #rail, #top') === null || e.getBoundingClientRect().right <= window.innerWidth + 1 || e.closest('table') !== null)")
     assert pg.locator("#rail").bounding_box()["width"] == 390
+
+
+def test_back_after_stop_viewing_does_not_loop(make_page) -> None:
+    pg = make_page()
+    pg.locator("#table-rows tr").nth(0).locator("button").click()
+    pg.wait_for_selector("#hive-view:not([hidden])")
+    pg.click("#stop-view")
+    pg.wait_for_selector("#hive-view", state="hidden")
+    urls = [pg.url.split("/admin/index.html")[1]]  # 期望 ["#staff"]
+    pg.evaluate("history.back()")  # 同文档内的回退，go_back 会一直等 load
+    pg.wait_for_selector("#overview:not([hidden])")
+    urls.append(pg.url.split("/admin/index.html")[1])
+    assert urls == ["#staff", ""]
+
+
+def test_opening_hive_directly_with_nobody_viewed_leaves_no_trap(make_page) -> None:
+    pg = make_page(hash_="#hive")
+    pg.wait_for_selector("#staff:not([hidden])")
+    pg.go_back()
+    assert not pg.url.endswith("#hive") and not pg.url.endswith("#staff")
+
+
+def test_failed_view_stays_put_shows_one_line_and_never_shows_another_hive(page) -> None:
+    page.fake.members.append({"id": "u_d", "name": "dave", "disabled": False})
+    page.locator("#table-rows tr").nth(0).locator("button").click()
+    page.wait_for_selector("#hive-view:not([hidden])")
+    page.click("#go-overview")
+    page.fake.view_fail = (409, "no_such_member")
+    page.locator("#table-rows tr").nth(2).locator("button").click()
+    page.wait_for_function("() => document.querySelector('#problem').textContent !== ''")
+    assert page.inner_text("#problem") == "没有这个账号" and page.locator("#overview").is_visible()
+    assert page.locator("#hive-view").is_hidden() and page.url.endswith("#overview")
+    page.fake.view_fail = (500, "surprise")
+    page.locator("#table-rows tr").nth(2).locator("button").click()
+    page.wait_for_function("() => document.querySelector('#problem').textContent.startsWith('没成功')")
+    assert page.locator("#hive-view").is_hidden()
+
+
+def test_failed_stop_viewing_keeps_the_hive(page) -> None:
+    page.locator("#table-rows tr").nth(0).locator("button").click()
+    page.wait_for_selector("#hive-view:not([hidden])")
+    page.fake.view_fail = (500, "x")
+    page.click("#stop-view")
+    page.wait_for_function("() => document.querySelector('#problem').textContent !== ''")
+    assert page.locator("#hive-view").is_visible() and page.url.endswith("#hive") and page.locator("#stop-view").is_enabled()
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [(500, "text/html", "<h1>oops</h1>"), (429, "application/json", "{\"ok\": false}"), (200, "application/json", "{\"ok\": true}")],
+)
+def test_bad_team_answer_on_first_load_shows_shell_with_line_and_retry(browser, site, reply) -> None:
+    pg = browser.new_page()
+    fake = Fake()
+    fake.team_reply = reply
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.route(re.compile(r".*/api/auth/.*"), fake.handle)
+    pg.goto(site + "/admin/index.html")
+    pg.wait_for_selector("#retry:not([hidden])")
+    assert pg.inner_text("#problem").startswith("没成功（HTTP ") and pg.locator("#retry-go").inner_text() == "重试"
+    assert pg.locator("#rail").is_visible() and errors == []
+    fake.team_reply = None
+    pg.click("#retry-go")
+    pg.wait_for_selector("#overview:not([hidden])")
+    assert pg.inner_text("#n-all") == "2" and pg.locator("#retry").is_hidden() and pg.inner_text("#problem") == ""
+    pg.close()
+
+
+def test_bad_team_answer_on_later_refresh_keeps_the_previous_state(page) -> None:
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    go_staff(page)
+    page.fake.team_reply = (500, "text/html", "<h1>oops</h1>")
+    card(page, "carol").locator("button", has_text="启用").click()
+    page.wait_for_function("() => document.querySelector('#problem').textContent !== ''")
+    assert page.inner_text("#problem") == "没成功（HTTP 500）" and page.locator("#people .person").count() == 2
+    assert page.inner_text("#n-all") == "2" and errors == []
+
+
+def test_team_401_goes_to_login(browser, site) -> None:
+    pg = browser.new_page()
+    fake = Fake()
+    fake.team_reply = (401, "application/json", "{}")
+    pg.route(re.compile(r".*/api/auth/.*"), fake.handle)
+    pg.route(re.compile(r".*/login/$"), lambda r: r.fulfill(status=200, content_type="text/html", body="login"))
+    pg.goto(site + "/admin/index.html")
+    pg.wait_for_url(re.compile(r".*/login/$"))
+    pg.close()
+
+
+def test_non_json_error_body_on_post_gives_generic_line_and_reenables_the_button(page) -> None:
+    go_staff(page)
+    page.fake.raw_fail = (502, "<html>bad gateway</html>")
+    btn = card(page, "carol").locator("button", has_text="启用")
+    btn.click()
+    page.wait_for_function("() => document.querySelector('#problem').textContent !== ''")
+    assert page.inner_text("#problem") == "没成功（HTTP 502）" and btn.is_enabled()
+
+
+def test_open_reset_row_survives_an_action_on_another_member(page) -> None:
+    go_staff(page)
+    card(page, "bob").locator("button", has_text="重设密码").click()
+    page.get_by_label("新密码").fill("half-typed")
+    card(page, "carol").locator("button", has_text="启用").click()
+    page.wait_for_function("() => document.querySelectorAll('#people .tag.off').length === 0")
+    assert page.get_by_label("新密码").input_value() == "half-typed"
+    assert card(page, "bob").locator("button").all_inner_texts() == ["确定", "取消"]
+    card(page, "bob").locator("button", has_text="取消").click()
+    assert page.locator("input[type=password][id^=pw-]").count() == 0
+
+
+def test_reset_row_closes_and_input_leaves_the_dom_on_success(page) -> None:
+    go_staff(page)
+    card(page, "bob").locator("button", has_text="重设密码").click()
+    page.get_by_label("新密码").fill("fresh-pass-1")
+    card(page, "bob").locator("button", has_text="确定").click()
+    page.wait_for_selector("#people .person:has-text('bob') button:has-text('重设密码')")
+    assert page.locator("input[id^=pw-]").count() == 0
+
+
+def focused(page) -> str:
+    return page.evaluate("() => document.activeElement.tagName + ':' + (document.activeElement.textContent || document.activeElement.id)")
+
+
+def test_focus_after_cancel_failed_reset_and_successful_action(page) -> None:
+    go_staff(page)
+    card(page, "bob").locator("button", has_text="重设密码").click()
+    assert page.evaluate("document.activeElement.id") == "pw-u_b"
+    card(page, "bob").locator("button", has_text="取消").click()
+    assert focused(page) == "BUTTON:重设密码"
+    card(page, "bob").locator("button", has_text="重设密码").click()
+    page.fake.fail = (422, "weak_password")
+    page.get_by_label("新密码").fill("short")
+    card(page, "bob").locator("button", has_text="确定").click()
+    page.wait_for_function("() => document.querySelector('#problem').textContent !== ''")
+    assert page.evaluate("document.activeElement.id") == "pw-u_b"
+    page.fake.fail = None
+    page.get_by_label("新密码").fill("long-enough-1")
+    card(page, "bob").locator("button", has_text="确定").click()
+    page.wait_for_function("() => document.activeElement.tagName === 'BUTTON' && document.activeElement.textContent === '重设密码'")
+    card(page, "carol").locator("button", has_text="启用").click()
+    page.wait_for_function("() => document.activeElement.tagName === 'BUTTON' && document.activeElement.textContent === '停用' && document.activeElement.closest('.person').querySelector('h3').textContent === 'carol'")
+
+
+def test_an_older_refresh_cannot_overwrite_a_newer_one(page) -> None:
+    page.fake.members.append({"id": "u_d", "name": "dave", "disabled": False})
+    page.reload()
+    page.wait_for_selector("#table-rows tr:nth-child(3)")
+    page.fake.hold_reads = True
+    page.locator("#table-rows tr").nth(0).locator("button").click()
+    page.wait_for_timeout(200)
+    page.locator("#table-rows tr").nth(2).locator("button").click()
+    page.wait_for_timeout(200)
+    assert len(page.fake.reads) == 2
+    page.fake.release_read(1)  # 新的先到
+    page.wait_for_selector("#hive-view:not([hidden])")
+    page.fake.release_read(0)
+    page.wait_for_timeout(200)
+    assert page.inner_text("#viewing-pill") == "正在看 dave" and page.inner_text("#title") == "dave"

@@ -57,7 +57,7 @@
   .quiet:hover { background: var(--fill); }
   .quiet.danger { color: var(--red); }
   button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
-  #problem { margin-top: 10px; color: var(--red); }
+  #problem { min-height: 0; padding: 10px 22px 0; color: var(--red); }
   #problem:empty { display: none; }
 
   table { width: 100%; border-collapse: collapse; }
@@ -90,7 +90,10 @@
     #rail nav a, #logout { width: auto; margin: 0; padding: 8px 10px; }
     #exit { border: 0; padding: 0; margin-left: auto; }
     #main { flex: 1; min-height: 0; height: auto; }
-    #top { padding: 0 14px; } #body { padding: 14px; }
+    #top { height: auto; min-height: 72px; padding: 8px 14px; }
+    #title { flex: 1 1 50%; min-width: 50%; }
+    #pills { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; }
+    #body { padding: 14px; }
     .stats, .grid { grid-template-columns: 1fr; gap: 14px; }
     .form-row { flex-direction: column; align-items: stretch; }
     .pill { max-width: 140px; }
@@ -113,7 +116,9 @@
     <h1 id="title"></h1>
     <div id="pills"><span class="pill plain" id="count-pill"></span><span class="pill" id="viewing-pill" hidden></span><button type="button" class="quiet" id="stop-view" hidden>不看了</button></div>
   </header>
+  <div id="problem" role="status"></div>
   <div id="body">
+    <div id="retry" hidden><button type="button" class="go" id="retry-go">重试</button></div>
     <section id="overview" hidden>
       <div class="stats">
         <div class="card"><b id="n-all">0</b><span>员工</span></div>
@@ -132,7 +137,6 @@
           <div><label for="new-password">初始密码</label><input id="new-password" type="password" autocomplete="new-password" required></div>
           <button type="submit" class="go" id="create-go">新建员工</button>
         </div>
-        <div id="problem" role="status"></div>
       </form>
       <div class="grid" id="people" style="margin-top:22px"></div>
     </section>
@@ -160,10 +164,7 @@
   function errorLine(status, code) {
     return ERRORS[code] || (status === 0 ? "网络请求失败" : "没成功（HTTP " + status + "）");
   }
-  function rowOf(m) {
-    return { id: m.id, name: m.name, statusText: m.disabled ? "已停用" : "", toggle: m.disabled ? "启用" : "停用" };
-  }
-  window.TeamPage = { errorLine: errorLine, rowOf: rowOf };
+  window.TeamPage = { errorLine: errorLine };
 
   function toLogin() { location.href = "../login/"; }
 
@@ -179,8 +180,11 @@
     return fetch("../api/auth/team", { credentials: "same-origin" }).then(function (r) {
       if (r.status === 401) { toLogin(); return null; }
       if (r.status === 403) { showDenied(); return null; }
-      return r.json();
-    });
+      if (!r.ok) return { failed: errorLine(r.status) };
+      return r.json().then(function (j) {
+        return j && Array.isArray(j.members) ? j : { failed: errorLine(r.status) };
+      }, function () { return { failed: errorLine(r.status) }; });
+    }, function () { return { failed: errorLine(0) }; });
   }
   function showDenied() {
     $("rail").hidden = true; $("main").hidden = true; $("denied").hidden = false;
@@ -198,32 +202,61 @@
       return r.json().catch(function () { return {}; }).then(function (j) { return errorLine(r.status, j && j.error); });
     }, function () { return errorLine(0); });
   }
+  // 回 null 是成功，否则是一行字。
   function postView(id) {
     return fetch("../api/auth/team/view", {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(id === null ? {} : { user: id })
-    }).catch(function () {});
+    }).then(function (r) {
+      if (r.status === 401) { toLogin(); return "登录已过期，重新登录后再来"; }
+      if (r.ok) return null;
+      return r.json().catch(function () { return {}; }).then(function (j) { return errorLine(r.status, j && j.error); });
+    }, function () { return errorLine(0); });
   }
 
+  // 序号：慢到的旧答复不盖掉新的。
+  var refreshSeq = 0;
   function refresh() {
-    return load().then(function (t) { if (t) { team = t; draw(); } return t; });
+    var mine = ++refreshSeq;
+    return load().then(function (t) {
+      if (t && t.failed) {
+        $("problem").textContent = t.failed;
+        if (!team) { $("retry").hidden = false; showShell(); }
+        return null;
+      }
+      if (t && mine === refreshSeq) { $("problem").textContent = ""; $("retry").hidden = true; team = t; draw(); }
+      return t;
+    });
   }
+  function showShell() { $("rail").hidden = false; $("main").hidden = false; }
 
-  function change(buttons, path, body) {
+  // focus：{ id, act } 是成功后要回到的那张卡的那个按钮。
+  function change(buttons, path, body, focus) {
     return guarded(buttons, function () {
       return post(path, body).then(function (line) {
         $("problem").textContent = line || "";
         if (line) return false;
-        resetId = null;
-        return refresh().then(function () { return true; });
+        if (focus && resetId === focus.id) resetId = null;
+        return refresh().then(function () { if (focus) focusCard(focus); return true; });
       });
     });
   }
+  function focusCard(f) {
+    var cards = document.querySelectorAll("#people .person");
+    for (var i = 0; i < cards.length; i++) {
+      if (cards[i].dataset.id !== f.id) continue;
+      var bs = cards[i].querySelectorAll("button"), pick = bs[0];
+      for (var k = 0; k < bs.length; k++) if (bs[k].dataset.act === f.act) pick = bs[k];
+      if (pick) pick.focus();
+      return;
+    }
+  }
 
-  function button(text, cls, onclick) {
+  function button(text, cls, onclick, act) {
     var b = document.createElement("button");
     b.type = "button"; b.className = cls; b.textContent = text; b.onclick = onclick;
+    if (act) b.dataset.act = act;
     return b;
   }
   function tag(m) {
@@ -235,21 +268,29 @@
 
   function watch(m, b) {
     guarded([b], function () {
-      return postView(m.id).then(refresh).then(function (t) { if (t && t.viewing) location.hash = "#hive"; });
+      return postView(m.id).then(function (line) {
+        if (line) { $("problem").textContent = line; return; }
+        return refresh().then(function () {
+          if (team && team.viewing && team.viewing.id === m.id) location.hash = "#hive";
+        });
+      });
     });
   }
   function stopWatching(b) {
     guarded([b], function () {
-      return postView(null).then(refresh).then(function () { location.hash = "#staff"; });
+      return postView(null).then(function (line) {
+        if (line) { $("problem").textContent = line; return; }
+        return refresh().then(function () { location.replace("#staff"); });
+      });
     });
   }
 
   function disable(m, b) {
     if (!window.confirm("停用 " + m.name + "？")) return;
     var wasViewed = team.viewing && team.viewing.id === m.id;
-    change([b], "/disable", { user: m.id }).then(function (ok) {
+    change([b], "/disable", { user: m.id }, { id: m.id, act: "toggle" }).then(function (ok) {
       if (ok && wasViewed) {
-        postView(null).then(refresh).then(function () { location.hash = "#staff"; route(); });
+        postView(null).then(refresh).then(function () { location.replace("#staff"); route(); });
       }
     });
   }
@@ -269,32 +310,38 @@
   }
 
   function drawPeople() {
-    var grid = $("people"); grid.textContent = "";
+    var grid = $("people");
+    var open = resetId && document.getElementById("pw-" + resetId), typed = open ? open.value : "";
+    grid.textContent = "";
     team.members.forEach(function (m) {
-      var card = document.createElement("div"); card.className = "card person";
+      var card = document.createElement("div"); card.className = "card person"; card.dataset.id = m.id;
       var h = document.createElement("h3"); h.textContent = m.name; card.appendChild(h);
       card.appendChild(tag(m));
       var acts = document.createElement("div"); acts.className = "actions";
       if (resetId === m.id) {
         var cell = document.createElement("div");
         var lab = document.createElement("label"); lab.textContent = "新密码"; lab.htmlFor = "pw-" + m.id;
-        var pw = document.createElement("input"); pw.type = "password"; pw.autocomplete = "new-password"; pw.id = "pw-" + m.id;
+        var pw = document.createElement("input"); pw.type = "password"; pw.autocomplete = "new-password"; pw.id = "pw-" + m.id; pw.value = typed;
         cell.appendChild(lab); cell.appendChild(pw); acts.appendChild(cell);
         var ok = button("确定", "go", function () {
           var value = pw.value; pw.value = "";
-          change([ok, cancel], "/password", { user: m.id, password: value });
+          change([ok, cancel], "/password", { user: m.id, password: value }, { id: m.id, act: "reset" }).then(function (done) {
+            if (done === false) pw.focus();
+          });
         });
-        var cancel = button("取消", "quiet", function () { resetId = null; drawPeople(); });
+        var cancel = button("取消", "quiet", function () { resetId = null; drawPeople(); focusCard({ id: m.id, act: "reset" }); });
         acts.appendChild(ok); acts.appendChild(cancel);
-        setTimeout(function () { pw.focus(); }, 0);
       } else {
-        var look = button("看蜂巢", "quiet", function () { watch(m, look); });
+        var look = button("看蜂巢", "quiet", function () { watch(m, look); }, "look");
         look.disabled = !!m.disabled; acts.appendChild(look);
         var toggle = button(m.disabled ? "启用" : "停用", m.disabled ? "quiet" : "quiet danger", function () {
-          if (m.disabled) change([toggle], "/enable", { user: m.id }); else disable(m, toggle);
-        });
+          if (m.disabled) change([toggle], "/enable", { user: m.id }, { id: m.id, act: "toggle" }); else disable(m, toggle);
+        }, "toggle");
         acts.appendChild(toggle);
-        acts.appendChild(button("重设密码", "quiet", function () { resetId = m.id; drawPeople(); }));
+        acts.appendChild(button("重设密码", "quiet", function () {
+          resetId = m.id; drawPeople();
+          var input = document.getElementById("pw-" + m.id); if (input) input.focus();
+        }, "reset"));
       }
       card.appendChild(acts);
       grid.appendChild(card);
@@ -302,6 +349,7 @@
   }
 
   function draw() {
+    showShell();
     var off = team.members.filter(function (m) { return m.disabled; }).length;
     $("n-all").textContent = team.members.length;
     $("n-on").textContent = team.members.length - off;
@@ -317,7 +365,7 @@
   function route() {
     if (!team) return;
     var name = location.hash.slice(1);
-    if (name === "hive" && !team.viewing) { location.hash = "#staff"; return; }
+    if (name === "hive" && !team.viewing) { location.replace("#staff"); return; }
     if (name !== "hive" && !TITLES[name]) name = "overview";
     var hive = name === "hive";
     $("overview").hidden = name !== "overview";
@@ -334,7 +382,8 @@
     var want = team.viewing ? team.viewing.id : null;
     if (want !== framedId) {
       framedId = want;
-      $("frame").src = want ? "../hive/?_=" + Date.now() : "about:blank";
+      // replace：换 iframe 的地址不往浏览历史里加一条（否则「返回」先退在 iframe 里）
+      $("frame").contentWindow.location.replace(want ? "../hive/?_=" + Date.now() : "about:blank");
     }
   }
   window.addEventListener("hashchange", route);
@@ -342,7 +391,7 @@
   $("stop-view").onclick = function () { stopWatching($("stop-view")); };
   function logout(b) {
     guarded([b], function () {
-      return fetch("../api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(function () {}).then(toLogin);
+      return fetch("../api/auth/logout", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(function () {}).then(toLogin);
     });
   }
   $("logout").onclick = function () { logout($("logout")); };
@@ -363,12 +412,8 @@
     });
   };
 
-  load().then(function (t) {
-    if (!t) return;
-    team = t;
-    $("rail").hidden = false; $("main").hidden = false;
-    draw();
-  });
+  $("retry-go").onclick = function () { guarded([$("retry-go")], refresh); };
+  refresh();
 })();
 </script>
 </body>
