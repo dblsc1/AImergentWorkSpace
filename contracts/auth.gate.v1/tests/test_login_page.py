@@ -28,6 +28,7 @@ class Fake:
         self.flagged, self.session = flagged, session
         self.calls: list[tuple[str, str, dict | None]] = []
         self.password_reply: tuple[int, str] | None = None
+        self.login_status = 204
 
     def handle(self, route) -> None:
         req = route.request
@@ -37,6 +38,8 @@ class Fake:
         if path == "health":
             return self._json(route, 200, {"status": "ok", "accounts": True, "sharedPassword": False})
         if path == "login":
+            if self.login_status != 204:
+                return route.fulfill(status=self.login_status)
             self.session = True
             return route.fulfill(status=204)
         if path == "me":
@@ -161,4 +164,17 @@ def test_change_errors_are_one_short_line_and_inputs_are_cleared(browser, site, 
     assert pg.inner_text("#error") == line
     assert all(pg.input_value(s) == "" for s in ("#old-password", "#new-password", "#again-password"))
     assert pg.url.endswith("next=/hive/")
+    pg.close()
+
+
+def test_a_failed_login_after_the_change_goes_back_to_the_login_form(browser, site) -> None:
+    fake = Fake(flagged=True)
+    pg = open_login(browser, site, fake)
+    sign_in(pg)
+    pg.wait_for_selector("#change-form:not([hidden])")
+    fake.login_status = 429  # 密码改成了，重新登录被限次
+    fill_change(pg, "second-pass-2", "second-pass-2")
+    pg.wait_for_function("() => !document.querySelector('#error').hidden")
+    assert pg.is_hidden("#change-form") and pg.is_visible("#login-form")
+    assert fake.posts("password") == [{"old": "first-pass-1", "new": "second-pass-2"}]
     pg.close()

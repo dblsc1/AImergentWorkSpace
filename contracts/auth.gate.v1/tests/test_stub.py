@@ -2208,6 +2208,21 @@ def test_cli_must_change_options_and_users_listing(users):
     assert MUST_KEY not in json.loads(Path(users["AUTH_USERS_FILE"]).read_text())["users"]["dave"]
 
 
+def test_cli_with_only_the_option_prints_usage(users):
+    r = _cli(users, "--must-change")
+    assert r.returncode != 0 and "Traceback" not in r.stderr and "--must-change" in r.stderr
+
+
+def test_disable_and_enable_leave_the_flag_and_a_disabled_flagged_account_cannot_log_in(team, users):
+    alice, carol, carol_id = _carol(team)
+    assert team.req("POST", ACCOUNTS_URL + "/disable", {"user": carol_id}, cookie=alice)[0] == 204
+    assert team.login(username="carol", password=PW_LOGIN_CARD)[0] == 401
+    assert team.req("POST", ACCOUNTS_URL + "/enable", {"user": carol_id}, cookie=alice)[0] == 204
+    status, carol = team.login(username="carol", password=PW_LOGIN_CARD)
+    assert status == 204 and _verify(team, carol)[0] == 401
+    assert json.loads(team.req("GET", "/api/auth/me", cookie=carol)[2])[MUST_KEY] is True
+
+
 def test_flagged_admin_gets_403_everywhere_and_its_view_cookie_dies(team, users):
     session, both, ids = _start_viewing(team, users)
     assert _verify(team, both)[1].get("X-Nexus-Tenant") == ids["bob"]

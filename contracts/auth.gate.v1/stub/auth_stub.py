@@ -516,9 +516,13 @@ class Accounts:
             if not isinstance(users, dict):
                 raise ValueError("users file")
             by_id = {u["id"]: (name, u["sess"]) for name, u in users.items()}
-            self.disabled = frozenset(u["id"] for u in users.values() if u.get("disabled") is True)
-            self.must_change = frozenset(u["id"] for u in users.values() if u.get(MUST_CHANGE_KEY) is True)
-            self.by_id, self.known, self._mtime = by_id, True, mtime  # 先放账号再放 known：中途被读到也只会更严
+            disabled = frozenset(u["id"] for u in users.values() if u.get("disabled") is True)
+            must_change = frozenset(u["id"] for u in users.values() if u.get(MUST_CHANGE_KEY) is True)
+            # 三样分三步换，verify 可能读到中间：两个标记先只加不减，账号（会话盐）换好了再减；先放账号再放 known。
+            # 这样中途被读到也只会更严——不会出现「标记已清、旧盐的会话还认」的一瞬。
+            self.disabled, self.must_change = self.disabled | disabled, self.must_change | must_change
+            self.by_id, self.known, self._mtime = by_id, True, mtime
+            self.disabled, self.must_change = disabled, must_change
         except Exception as e:  # 文件坏了：保留上一份视图，别把所有人踢下线
             if not self.by_id:
                 self.known = False  # 没有可沿用的账号视图：不知道有没有账号，匿名关
@@ -1382,6 +1386,8 @@ def cli(argv: list[str]) -> None:
     # 该作废的会话不作废（Codex 审核）。
     must_change = CLI_MUST_CHANGE in argv
     argv = [a for a in argv if a != CLI_MUST_CHANGE]
+    if not argv:
+        sys.exit(f"用法：adduser|passwd <名字> [{CLI_MUST_CHANGE}]")
     pw = _read_password() if argv[0] in ("adduser", "passwd") and len(argv) > 1 else ""
     with _locked(USERS_FILE):
         _cli(argv, pw, must_change)

@@ -178,6 +178,9 @@
       function (response) {
         if (response.status === 204) {
           pendingPassword = "";
+          // 回到登录表单再登录：这一步要是没成（断网、限次），人看到的是登录表单，不是已经没有当前密码可填的改密码表单。
+          changeForm.hidden = true;
+          form.hidden = false;
           return submitLogin(pendingUser, fresh);
         }
         return response.json().catch(function () { return {}; }).then(function (body) {
