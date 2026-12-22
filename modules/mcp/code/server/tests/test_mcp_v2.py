@@ -347,7 +347,7 @@ def test_get_pending_classify_windows(servers):
 
 def test_get_pending_classify_windows_tiers_off_does_not_fetch_blocks(servers):
     r = ok(servers, "Get_Pending_Classify_Windows", {}, {"X-Nexus-Tenant": "u_tiersoff"})
-    assert r["items"] == [] and r["tiersOff"] is True and "自动记录" in r["note"] and len(r["note"]) <= 100
+    assert r["items"] == [] and r["tiersOff"] is True and "三级分类" in r["note"] and len(r["note"]) <= 100
     assert not any(p.endswith("/blocks") for _, p, *_ in Fake.requests)
     # 读不到设置（老后端）也当没开
     assert ok(servers, "Get_Pending_Classify_Windows", {}, {"X-Nexus-Tenant": "u_old"})["tiersOff"] is True

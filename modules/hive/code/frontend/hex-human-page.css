@@ -68,13 +68,18 @@
 .hp-task.is-linked, .hp-win.is-linked { outline: 2px solid var(--hp-link); outline-offset: 1px; }
 
 /* 「设置」卡（hive.stage.v1「三十八」） */
-.hs-block + .hs-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
-.hs-block h4 { margin: 0 0 8px; font-size: var(--fs-sub); color: var(--ink-3); font-weight: 600; }
-.hs-form { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.hs-section { display: flex; flex-direction: column; gap: 12px; }
+.hs-title { margin: 8px 0 0; font-size: 17px; }
+.hs-group { border: 0; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.hs-group legend { font-size: var(--fs-sub); color: var(--ink-3); font-weight: 600; padding: 0; }
+.hs-detform { margin-top: 8px; }
+.hs-list-area { width: 100%; box-sizing: border-box; flex: none; }
+.hs-note { flex: 1; min-width: 8em; }
+.hs-form, .hs-actions { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
 .hs-scopes { display: flex; gap: 12px; }
 .hs-opt { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .hs-opt.hs-sub { margin-left: 22px; }
-.hs-name { flex: 1; min-width: 8em; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg, var(--panel)); color: var(--ink); font: inherit; }
+.hs-note, .hs-picker, .hs-list-area { flex: 1; min-width: 8em; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg, var(--panel)); color: var(--ink); font: inherit; }
 .hs-btn { cursor: pointer; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2, var(--panel)); color: var(--ink); padding: 4px 14px; font: inherit; font-size: var(--fs-sub); }
 .hs-btn:hover:not(:disabled), .hs-btn:focus-visible { border-color: var(--pr-human); outline: none; }
 .hs-btn:disabled { opacity: .5; cursor: default; }

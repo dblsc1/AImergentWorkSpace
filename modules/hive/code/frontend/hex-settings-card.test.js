@@ -18,12 +18,31 @@ assert.strictEqual(S.describe({ scope: "write" }), "读写");
 assert.strictEqual(S.day("2026-12-22T08:00:00Z"), "2026-12-22");
 assert.strictEqual(S.day(null), "");
 
-// 权限开关：整份文档带回、去掉服务端字段、只改一个键
+// 账号设置：整份文档带回、去掉服务端字段、只改要改的键
 const acct = { version: 7, tiersSince: "x", tiers: true, highConfidenceThresholdPercent: 85, agentDirect: { enabled: true, windowsClassify: true, honeycombRecords: false } };
-const doc = S.permissionDoc(acct, { honeycombRecords: true });
-assert.deepStrictEqual(doc, { tiers: true, highConfidenceThresholdPercent: 85, agentDirect: { enabled: true, windowsClassify: true, honeycombRecords: true } });
+assert.deepStrictEqual(S.accountDoc(acct, { agentDirect: { honeycombRecords: true } }), { tiers: true, highConfidenceThresholdPercent: 85, agentDirect: { enabled: true, windowsClassify: true, honeycombRecords: true } });
+assert.strictEqual(S.accountDoc(acct, { tiers: false }).tiers, false);
+assert.deepStrictEqual(S.accountDoc(acct, { tiers: false }).agentDirect, acct.agentDirect);
 assert.strictEqual(acct.agentDirect.honeycombRecords, false, "不改入参");
-assert.deepStrictEqual(S.permissionDoc({ version: 1 }, { enabled: true }).agentDirect, { enabled: true });
+assert.deepStrictEqual(S.accountDoc({ version: 1 }, { agentDirect: { enabled: true } }).agentDirect, { enabled: true });
+
+// 活动检测：名单、校验、在场心跳
+assert.deepStrictEqual(S.lines(" a \n\n b\r\n"), ["a", "b"]);
+assert.deepStrictEqual(S.lines(" a \r\n", true), [" a "]);
+assert.deepStrictEqual(S.validate(S.DEFAULTS), {});
+const bad = JSON.parse(JSON.stringify(S.DEFAULTS));
+bad.privacy.pathWhitelist = ["ok", "(?=x)"];
+assert.ok(S.validate(bad)["privacy.pathWhitelist"].startsWith("第 2 条"));
+bad.privacy.pathWhitelist = new Array(21).fill("a");
+assert.ok(S.validate(bad)["privacy.pathWhitelist"].includes("最多 20 条"));
+bad.privacy.pathWhitelist = []; bad.privacy.appOnlyApps = ["x".repeat(65)];
+assert.ok(S.validate(bad)["privacy.appOnlyApps"].includes("64"));
+assert.strictEqual(S.checkPattern("\\p{Han}+"), "");
+assert.strictEqual(S.withPresence({ autoTrack: true }).presence, true);
+assert.strictEqual(S.withPresence({ autoTrack: true, presence: false }).presence, false);
+assert.strictEqual(S.withPresence({ autoTrack: false }).presence, undefined);
+const d = {}; S.setPath(d, "privacy.paths", "half"); assert.strictEqual(S.getPath(d, "privacy.paths"), "half");
+assert.deepStrictEqual(Object.keys(S.DEFAULTS.idle).length, 6, "离开判定留在缺省文档里原样带回，页面不再有控件");
 
 assert.ok(S.why(401, null).includes("登录已过期"));
 assert.ok(S.why(409, "too_many_tokens").includes("100"));

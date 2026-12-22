@@ -573,7 +573,7 @@ def get_started(a, c):
         "tiersOn": on, "highConfidenceThresholdPercent": thr if type(thr) is int else 80,
         "today": now.date().isoformat(), "tz": f"{off[:3]}:{off[3:]}" if off else "+00:00",
         "note": _note("先看 permissions 和 tiers；具体怎么调，各工具带 help: true。" if on else
-                      "三级分类没打开，分类类工具会被拒；请人先在「自动记录」页打开。其余工具照常。"),
+                      "三级分类没打开，分类类工具会被拒；请人先在蜂巢页右上角「设置」→「分类」打开三级分类。其余工具照常。"),
     }
 
 
@@ -703,7 +703,7 @@ def get_pending_classify_windows(a, c):
     if not on:
         return {"date": day or _today(), "items": [], "unassigned": [], "uncaughtSeconds": 0, "unassignedSeconds": 0,
                 "tiersOff": True, "truncated": False,
-                "note": _note("三级分类没打开：请人先在「自动记录」页打开，再来看没有规则收的窗口。")}
+                "note": _note("三级分类没打开：请人先在蜂巢页右上角「设置」→「分类」打开三级分类，再来看没有规则收的窗口。")}
     r = _get("/api/core/activity/blocks", {"status": "pending", "limit": 1000, **({"date": day} if day else {})}, c.tenant)
     pend = [b for b in r.get("items", []) if b.get("status") == "pending"]
     rows = [b for b in pend if b.get("keySource") == "auto"]

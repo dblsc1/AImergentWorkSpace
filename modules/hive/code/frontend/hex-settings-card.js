@@ -18,11 +18,60 @@
   }
   function day(iso) { return String(iso || "").slice(0, 10); }
   function describe(t) { return SCOPE_NAME[t.scope] || t.scope; }
-  // 账号设置的一个权限开关改动 → 要 PUT 的整份文档（服务端字段 version / tiersSince 不带；其余键原样带回）
-  function permissionDoc(acct, patch) {
+  // 账号设置（activity/settings）的一处改动 → 要 PUT 的整份文档：服务端字段 version / tiersSince 不带，其余键原样带回。patch：{tiers?, agentDirect?}
+  function accountDoc(acct, patch) {
     var doc = JSON.parse(JSON.stringify(acct));
     delete doc.version; delete doc.tiersSince;
-    doc.agentDirect = Object.assign({}, doc.agentDirect, patch);
+    if ("tiers" in patch) doc.tiers = patch.tiers;
+    if (patch.agentDirect) doc.agentDirect = Object.assign({}, doc.agentDirect, patch.agentDirect);
+    return doc;
+  }
+  // ── 活动检测（按设备；原 modules/assistant 的 settings.js） ──
+  var DEFAULTS = {
+    schemaVersion: 1,
+    privacy: { paths: "full", pathWhitelist: [], titles: "keep", appOnly: true, appOnlyApps: null, browser: "domain", queryStrings: true,
+      emails: true, phones: true, addresses: true, ips: true, usernames: true, longNumbers: true },
+    idle: { afkThresholdMinutes: 0, audibleAsPresent: false, focusAppsEnabled: false, focusApps: null, focusMaxMinutes: 60, idleSuggestions: false },
+    segmentByTitle: true, segmentByTitleApps: null, autoTrack: false
+  };
+  var LIST_LIMITS = { "privacy.pathWhitelist": [20, 200], "privacy.appOnlyApps": [200, 64] };
+  function getPath(obj, key) { return key.split(".").reduce(function (o, k) { return o == null ? undefined : o[k]; }, obj); }
+  function setPath(obj, key, value) {
+    var ks = key.split("."), o = obj;
+    ks.slice(0, -1).forEach(function (k) { if (!o[k] || typeof o[k] !== "object") o[k] = {}; o = o[k]; });
+    o[ks[ks.length - 1]] = value;
+  }
+  function chars(t) { return Array.from(t).length; }
+  // 每行一条：程序名去掉首尾空白，正则逐字保留；只丢空行
+  function lines(text, verbatim) {
+    return String(text || "").split("\n").map(function (l) { return verbatim ? l.replace(/\r$/, "") : l.trim(); }).filter(function (l) { return l !== ""; });
+  }
+  // 与服务端 _NOT_RE2 逐字同一条：只拦肯定不行的，语法本身交给服务端
+  var NOT_RE2 = /\(\?<?[=!]|\\[1-9]|\(\?P=|\(\?\(|\(\?>|(?<!\\)[*+?}]\+/;
+  function checkPattern(p) {
+    if (chars(p) > 200) return "太长（最多 200 个字符）";
+    if (NOT_RE2.test(p.replace(/\\[pP](\{[^}]*\}|[A-Za-z])/g, "x"))) return "用了 RE2 不支持的写法（前后查找 / 反向引用 / 条件组 / 原子组 / 占有量词）";
+    return "";
+  }
+  // 两个名单的本地校验 → {字段: 说明}
+  function validate(doc) {
+    var errs = {};
+    Object.keys(LIST_LIMITS).forEach(function (key) {
+      var v = getPath(doc, key), lim = LIST_LIMITS[key];
+      if (v === null || v === undefined) return;
+      if (v.length > lim[0]) { errs[key] = "最多 " + lim[0] + " 条（现在 " + v.length + " 条）"; return; }
+      for (var k = 0; k < v.length; k++) {
+        var msg = key === "privacy.pathWhitelist" ? checkPattern(v[k]) : (chars(v[k]) > lim[1] ? "每项最多 " + lim[1] + " 个字符" : "");
+        if (msg) { errs[key] = "第 " + (k + 1) + " 条" + msg; return; }
+      }
+    });
+    return errs;
+  }
+  // 自动跟踪要在场心跳：勾上时文档里还没有布尔 presence 就一并设成 true
+  function withPresence(doc) {
+    var spots = ["presence", "privacy.presence", "idle.presence"];
+    var has = spots.some(function (k) { return typeof getPath(doc, k) === "boolean"; });
+    if (doc.autoTrack === true && !has) doc.presence = true;
     return doc;
   }
   // 令牌请求失败的原因
@@ -34,7 +83,7 @@
     if (status === 0) return "网络请求失败。";
     return "没成功（HTTP " + status + (code ? "，" + code : "") + "）。";
   }
-  var S = { SCOPE_NAME: SCOPE_NAME, snippets: snippets, day: day, describe: describe, permissionDoc: permissionDoc, why: why };
+  var S = { SCOPE_NAME: SCOPE_NAME, DEFAULTS: DEFAULTS, snippets: snippets, day: day, describe: describe, accountDoc: accountDoc, validate: validate, checkPattern: checkPattern, lines: lines, getPath: getPath, setPath: setPath, withPresence: withPresence, why: why };
   if (typeof module !== "undefined" && module.exports) { module.exports = S; return; }
   window.HexSettingsCard = S;
 
@@ -46,7 +95,7 @@
     var BASE = (o && o.base) || (typeof self !== "undefined" && self.HONEYCOMB_BASE) || "/";
     var AUTH = BASE + "api/auth/", CORE = BASE + "api/core/";
     var dead = false, secret = "", acct = null, rulesDoc = null, busy = false;
-    var root = el("section", "hp-card hs-card"); root.dataset.card = "settings"; root.appendChild(el("h3", "", "设置"));
+    var root = el("div", "hs-section"); root.dataset.card = "settings"; root.appendChild(el("h2", "hs-title", "设置"));
 
     function request(url, method, body, headers) {
       var init = { method: method, cache: "no-store", headers: Object.assign({}, headers || {}) };
@@ -74,14 +123,14 @@
     }
 
     // ── Agent 令牌 ──
-    var tok = el("div", "hs-block"); tok.dataset.block = "tokens"; tok.hidden = true;
-    tok.appendChild(el("h4", "", "Agent 令牌"));
+    var tok = el("section", "hp-card hs-card"); tok.dataset.card = "tokens"; tok.hidden = true;
+    tok.appendChild(el("h3", "", "Agent 令牌"));
     var form = el("form", "hs-form"), scopes = el("div", "hs-scopes");
     ["report", "read", "write"].forEach(function (k) {
       var lab = el("label", "hs-opt"), r = el("input"); r.type = "radio"; r.name = "hs-scope"; r.value = k; r.checked = k === "read";
       lab.appendChild(r); lab.appendChild(el("span", "", SCOPE_NAME[k])); scopes.appendChild(lab);
     });
-    var name = el("input", "hs-name"); name.type = "text"; name.maxLength = 60; name.placeholder = "备注"; name.setAttribute("aria-label", "备注");
+    var name = el("input", "hs-note"); name.type = "text"; name.maxLength = 60; name.placeholder = "备注"; name.setAttribute("aria-label", "备注");
     var mint = el("button", "hs-btn hs-primary", "生成令牌"); mint.type = "submit";
     form.appendChild(scopes); form.appendChild(name); form.appendChild(mint);
     var tokMsg = el("p", "hs-msg"); tokMsg.hidden = true; tokMsg.setAttribute("role", "status");
@@ -158,70 +207,226 @@
     done.addEventListener("click", forget);
     window.addEventListener("pagehide", forget);   // 离开这页就忘掉
 
-    // ── 活动检测的权限 ──
-    var perm = el("div", "hs-block"); perm.dataset.block = "permissions"; perm.hidden = true;
-    perm.appendChild(el("h4", "", "活动检测的权限"));
-    var permMsg = el("p", "hs-msg"); permMsg.hidden = true; permMsg.setAttribute("role", "status");
-    function sw(key, label, sub) {
-      var lab = el("label", "hs-opt" + (sub ? " hs-sub" : "")), c = el("input"); c.type = "checkbox"; c.dataset.key = key;
-      lab.appendChild(c); lab.appendChild(el("span", "", label)); perm.appendChild(lab);
+    // ── 三张账号 / 设备卡共用的读写 ──
+    function card(key, title) {
+      var c = el("section", "hp-card hs-card"); c.dataset.card = key; c.hidden = true; c.appendChild(el("h3", "", title)); root.appendChild(c);
       return c;
     }
-    var swDirect = sw("agentDirect.enabled", "允许 agent 直接施加");
-    var swWindows = sw("agentDirect.windowsClassify", "可以直接施加窗口分类", true);
-    var swRecords = sw("agentDirect.honeycombRecords", "可以直接增删改我的项目记录", true);
-    var swRules = sw("aiDirectRules", "允许 AI 直接改分类规则");
-    perm.appendChild(permMsg); root.appendChild(perm);
+    function msgLine(parent) { var p = el("p", "hs-msg"); p.hidden = true; p.setAttribute("role", "status"); parent.appendChild(p); return p; }
+    function option(parent, type, label, extra) {
+      var lab = el("label", "hs-opt"), c = el("input"); c.type = type; if (extra) Object.keys(extra).forEach(function (k) { c[k] = extra[k]; });
+      lab.appendChild(c); lab.appendChild(el("span", "", label)); parent.appendChild(lab);
+      return c;
+    }
+    var repainters = [];
+    function repaint() { repainters.forEach(function (f) { f(); }); }
+    function loadAccount() {
+      return request(CORE + "activity/settings", "GET").then(function (r) {
+        if (dead) return;
+        acct = r.ok && r.body && typeof r.body.version === "number" ? r.body : null;
+        repaint();
+      });
+    }
+    // 账号设置写回：整份带回 + If-Match "<version>"；412 重读并提示；409 与其余失败把 detail 原样写出来
+    function putAccount(patch, msg) {
+      if (busy || !acct) return;
+      busy = true; repaint(); say(msg, "");
+      request(CORE + "activity/settings", "PUT", accountDoc(acct, patch), { "If-Match": '"' + acct.version + '"' }).then(function (r) {
+        busy = false;
+        if (r.ok && r.body && typeof r.body.version === "number") { acct = r.body; repaint(); return; }
+        if (r.status === 412) { loadAccount().then(function () { say(msg, "账号设置刚被别处改过，已刷新到最新；请再操作一次。", true); }); return; }
+        repaint(); say(msg, (r.status === 409 ? "没打开：" : "保存失败：") + (r.body && typeof r.body.detail === "string" ? r.body.detail : "HTTP " + r.status), true);
+      });
+    }
 
-    function paint() {
+    // ── AI 权限 ──
+    var perm = card("permissions", "AI 权限"), permMsg = msgLine(perm);
+    var swDirect = option(perm, "checkbox", "允许 agent 直接施加", { "data-key": "agentDirect.enabled" }), swWindows = option(perm, "checkbox", "可以直接施加窗口分类"), swRecords = option(perm, "checkbox", "可以直接增删改我的项目记录");
+    swWindows.dataset.key = "agentDirect.windowsClassify"; swRecords.dataset.key = "agentDirect.honeycombRecords"; swDirect.dataset.key = "agentDirect.enabled";
+    swWindows.parentNode.classList.add("hs-sub"); swRecords.parentNode.classList.add("hs-sub");
+    var swRules = option(perm, "checkbox", "允许 AI 直接改分类规则"); swRules.dataset.key = "aiDirectRules";
+    perm.appendChild(permMsg);
+    repainters.push(function () {
       var d = (acct && acct.agentDirect) || {};
       [swDirect, swWindows, swRecords].forEach(function (c) { c.parentNode.hidden = !acct; });
-      swDirect.checked = d.enabled === true; swWindows.checked = d.windowsClassify === true; swRecords.checked = d.honeycombRecords === true;
-      swRules.parentNode.hidden = !rulesDoc; swRules.checked = !!rulesDoc && rulesDoc.aiDirectRules === true;
-      lock();
-      perm.hidden = !acct && !rulesDoc;
-    }
-    function lock() {   // 请求在路上只锁、不重置勾选（结果回来再按服务端的画）
+      if (!busy) { swDirect.checked = d.enabled === true; swWindows.checked = d.windowsClassify === true; swRecords.checked = d.honeycombRecords === true; }
+      swRules.parentNode.hidden = !rulesDoc; if (!busy) swRules.checked = !!rulesDoc && rulesDoc.aiDirectRules === true;
       [swDirect, swRules].forEach(function (c) { c.disabled = busy; });
       swWindows.disabled = swRecords.disabled = busy || !swDirect.checked;   // 总开关关着，分开关不可改
-    }
-    function loadPermissions() {
-      return Promise.all([request(CORE + "activity/settings", "GET"), request(CORE + "detector/rules", "GET")]).then(function (r) {
-        if (dead) return;
-        acct = r[0].ok && r[0].body && typeof r[0].body.version === "number" ? r[0].body : null;
-        rulesDoc = r[1].ok && r[1].body && typeof r[1].body.aiDirectRules === "boolean" ? r[1].body : null;
-        paint();
-      });
-    }
-    function put(call) {
-      if (busy) return;
-      busy = true; lock(); say(permMsg, "");
-      call.then(function (r) {
-        busy = false;
-        if (r.status === 412) { loadPermissions().then(function () { say(permMsg, "账号设置刚被别处改过，已刷新到最新；请再操作一次。", true); }); return; }
-        if (!r.ok) { paint(); say(permMsg, (r.status === 409 ? "没打开：" : "保存失败：") + (r.body && typeof r.body.detail === "string" ? r.body.detail : "HTTP " + r.status), true); return; }
-        paint();
-      });
-    }
-    function setDirect(patch) {
-      put(request(CORE + "activity/settings", "PUT", permissionDoc(acct, patch), { "If-Match": '"' + acct.version + '"' }).then(function (r) {
-        if (r.ok && r.body && typeof r.body.version === "number") acct = r.body;
-        return r;
-      }));
-    }
-    swDirect.addEventListener("change", function () { setDirect({ enabled: swDirect.checked }); });
-    swWindows.addEventListener("change", function () { setDirect({ windowsClassify: swWindows.checked }); });
-    swRecords.addEventListener("change", function () { setDirect({ honeycombRecords: swRecords.checked }); });
+      perm.hidden = !acct && !rulesDoc;
+    });
+    swDirect.addEventListener("change", function () { putAccount({ agentDirect: { enabled: swDirect.checked } }, permMsg); });
+    swWindows.addEventListener("change", function () { putAccount({ agentDirect: { windowsClassify: swWindows.checked } }, permMsg); });
+    swRecords.addEventListener("change", function () { putAccount({ agentDirect: { honeycombRecords: swRecords.checked } }, permMsg); });
     swRules.addEventListener("change", function () {
-      put(request(CORE + "detector/rules/ai-direct", "PUT", { enabled: swRules.checked }).then(function (r) {
+      if (busy) return;
+      busy = true; repaint(); say(permMsg, "");
+      request(CORE + "detector/rules/ai-direct", "PUT", { enabled: swRules.checked }).then(function (r) {
+        busy = false;
         if (r.ok && r.body && typeof r.body.aiDirectRules === "boolean") rulesDoc = Object.assign({}, rulesDoc, { aiDirectRules: r.body.aiDirectRules });
-        return r;
-      }));
+        else say(permMsg, "没改成：" + (r.body && typeof r.body.detail === "string" ? r.body.detail : "HTTP " + r.status), true);
+        busy = false; swRules.checked = rulesDoc.aiDirectRules === true; repaint();
+      });
     });
 
+    // ── 分类（三级分类开关） ──
+    var tier = card("tiers", "分类"), tierMsg = msgLine(tier);
+    var swTier = option(tier, "checkbox", "三级分类");
+    var TIER_NOTICE = "打开三级分类后，检测程序会多上传每段 ≥ 1 秒的窗口记录（程序名与脱敏标题，脱敏同段）。旧的自动记录会停止，旧规则会自动拆成两级。\n\n打开吗？";
+    tier.appendChild(tierMsg);
+    repainters.push(function () { tier.hidden = !acct; if (acct && !busy) swTier.checked = acct.tiers === true; swTier.disabled = busy; });
+    swTier.addEventListener("change", function () {
+      var want = swTier.checked;
+      if (want && !window.confirm(TIER_NOTICE)) { swTier.checked = false; return; }
+      putAccount({ tiers: want }, tierMsg);
+    });
+
+    // ── 活动检测（按设备） ──
+    var det = card("detector", "活动检测"), detNote = el("p", "hs-msg"), detMsg = msgLine(det);
+    var picker = el("select", "hs-picker"); picker.setAttribute("aria-label", "设备");
+    var detForm = el("form", "hs-detform"); detForm.noValidate = true;
+    det.appendChild(picker); det.appendChild(detNote); det.appendChild(detForm); det.appendChild(detMsg);
+    var inputRow = el("div", "hs-group"), autoRow = el("div", "hs-group");
+    var swInput = option(inputRow, "checkbox", "记录键盘和鼠标活动时间"), swAuto = option(autoRow, "checkbox", "允许 AI 管理进行中的任务");
+    var INPUT_NOTICE = "打开前请看清楚：\n记什么：每 10 秒里有没有碰键盘或鼠标（鼠标在动也算）。\n不记什么：按了哪个键、打了什么字，一概不记。\n存在哪：只在本机的检测程序和你自己的蜂巢里。\n怎么关：随时关掉这个开关。\n\n打开吗？";
+    swInput.addEventListener("change", function () { if (swInput.checked && !window.confirm(INPUT_NOTICE)) swInput.checked = false; });
+    var privacy = el("fieldset", "hs-group"); privacy.appendChild(el("legend", "", "隐私清洗"));
+    var radios = {}, checks = {}, lists = {}, listNull = {}, errs = {};
+    function radioGroup(key, legend, opts) {
+      var fs = el("fieldset", "hs-group"); fs.appendChild(el("legend", "", legend)); radios[key] = [];
+      opts.forEach(function (o) { radios[key].push(option(fs, "radio", o[1], { name: "hs-" + key, value: o[0] })); });
+      errs[key] = el("p", "hs-msg is-error"); errs[key].hidden = true; fs.appendChild(errs[key]); privacy.appendChild(fs);
+    }
+    function listBox(key, label, nullLabel) {
+      var box = el("div", "hs-group");
+      if (nullLabel) listNull[key] = option(box, "checkbox", nullLabel);
+      box.appendChild(el("label", "hs-label", label));
+      var t = el("textarea", "hs-list-area"); t.rows = 3; t.spellcheck = false; t.setAttribute("aria-label", label); lists[key] = t; box.appendChild(t);
+      errs[key] = el("p", "hs-msg is-error"); errs[key].hidden = true; box.appendChild(errs[key]); privacy.appendChild(box);
+      if (listNull[key]) listNull[key].addEventListener("change", function () { t.disabled = listNull[key].checked; });
+    }
+    function checkRow(key, label) { checks[key] = option(privacy, "checkbox", label); }
+    radioGroup("privacy.paths", "标题里的文件路径", [["full", "只留文件名"], ["half", "留最后两级"], ["off", "原样（用户名仍按下面「用户名」处理）"]]);
+    listBox("privacy.pathWhitelist", "路径白名单（正则，每行一条，最多 20 条）");
+    radioGroup("privacy.titles", "窗口标题", [["keep", "保留（经上面各项处理后）"], ["pseudonymize", "换成代号，对照表只在本机"], ["drop", "不要标题，只留程序名"]]);
+    checkRow("privacy.appOnly", "聊天、邮件、密码管理器只留程序名");
+    listBox("privacy.appOnlyApps", "或者自己列（每行一个程序名）", "用这台电脑本机的名单（微信、QQ、钉钉、飞书、Slack、1Password……）");
+    radioGroup("privacy.browser", "浏览器标签页", [["domain", "域名 + 页面标题"], ["full", "完整网址 + 页面标题"], ["off", "只留程序名"]]);
+    [["queryStrings", "去掉网址的 ?查询串 和 #片段（只在「完整网址」时有用）"], ["emails", "邮箱"], ["phones", "电话"], ["addresses", "中文街道地址"], ["ips", "IP 地址"],
+      ["usernames", "用户名、主机名"], ["longNumbers", "6 位以上的数字"]].forEach(function (p) { checkRow("privacy." + p[0], p[1]); });
+    var forced = el("fieldset", "hs-group"); forced.appendChild(el("legend", "", "强制清洗"));
+    ["密码", "密钥 / 令牌", "私钥", "银行卡号", "身份证号"].forEach(function (t) { option(forced, "checkbox", t, { checked: true, disabled: true }); });
+    privacy.appendChild(forced);
+    var actions = el("div", "hs-actions"), dirtyEl = el("span", "hs-label", "有没保存的改动"), resetBtn = el("button", "hs-btn", "恢复默认"), saveBtn = el("button", "hs-btn hs-primary", "保存");
+    resetBtn.type = "button"; saveBtn.type = "submit"; dirtyEl.hidden = true;
+    actions.appendChild(dirtyEl); actions.appendChild(resetBtn); actions.appendChild(saveBtn);
+    detForm.appendChild(inputRow); detForm.appendChild(autoRow); detForm.appendChild(privacy); detForm.appendChild(actions);
+
+    var devices = [], device = null, loaded = null, base = null, baseline = "", detBusy = false;
+    function readForm() {
+      var doc = JSON.parse(JSON.stringify(base || DEFAULTS));
+      Object.keys(checks).forEach(function (k) { setPath(doc, k, checks[k].checked); });
+      Object.keys(radios).forEach(function (k) { radios[k].forEach(function (r) { if (r.checked) setPath(doc, k, r.value); }); });
+      Object.keys(lists).forEach(function (k) { setPath(doc, k, listNull[k] && listNull[k].checked ? null : lines(lists[k].value, k === "privacy.pathWhitelist")); });
+      doc.autoTrack = swAuto.checked;
+      if (doc.inputActivity !== undefined || swInput.checked) doc.inputActivity = swInput.checked;   // 文档里没有这个键、又没勾：不发
+      return withPresence(doc);
+    }
+    function writeForm(doc) {
+      Object.keys(checks).forEach(function (k) { checks[k].checked = getPath(doc, k) === true; });
+      Object.keys(radios).forEach(function (k) { radios[k].forEach(function (r) { r.checked = getPath(doc, k) === r.value; }); });
+      Object.keys(lists).forEach(function (k) { var v = getPath(doc, k); if (listNull[k]) { listNull[k].checked = v === null; lists[k].disabled = v === null; } lists[k].value = (v || []).join("\n"); });
+      swAuto.checked = doc.autoTrack === true; swInput.checked = doc.inputActivity === true;
+    }
+    function detSync() {
+      var dirty = !!base && JSON.stringify(readForm()) !== baseline;
+      dirtyEl.hidden = !dirty;
+      var has = !!(loaded && loaded.settings);
+      saveBtn.disabled = detBusy || !base || !(dirty || !has);
+      resetBtn.disabled = detBusy || !has; picker.disabled = detBusy;
+    }
+    function fillForm(body) {
+      loaded = body; base = body.settings ? JSON.parse(JSON.stringify(body.settings)) : JSON.parse(JSON.stringify(DEFAULTS));
+      ["segmentByTitle", "segmentByTitleApps", "autoTrack"].forEach(function (k) { if (base[k] === undefined) base[k] = DEFAULTS[k]; });
+      writeForm(base); baseline = JSON.stringify(readForm());
+      Object.keys(errs).forEach(function (k) { errs[k].hidden = true; });
+      detForm.hidden = false; say(detNote, body.settings ? "" : "这台设备还没在网页上设过，用的是它本机的配置文件。下面是缺省值；保存之后以这里为准。");
+      detRepaint(); detSync();
+    }
+    function detRepaint() {   // 三级分类打开：显示「键盘和鼠标」、藏起 autoTrack（旧路径）；关着反之
+      var on = !!acct && acct.tiers === true;
+      inputRow.hidden = !on; autoRow.hidden = on;
+    }
+    repainters.push(detRepaint);
+    function detWhy(r) { return r.status === 403 ? "服务器不让改（403）：" + r.body.detail + "。设置只能在登录后的网页上改，设备令牌只能读。" : (r.body && typeof r.body.detail === "string" ? r.body.detail : "请求失败（HTTP " + r.status + "）"); }
+    function loadDevice(id) {
+      device = id; detBusy = true; detSync(); say(detMsg, "");
+      return request(CORE + "detector/settings?deviceId=" + encodeURIComponent(id), "GET").then(function (r) {
+        detBusy = false;
+        if (dead || id !== device) return;
+        if (!r.ok) { detForm.hidden = true; base = null; say(detMsg, "读取设置失败：" + detWhy(r), true); detSync(); return; }
+        fillForm(r.body);
+      });
+    }
+    function loadDevices() {
+      return request(CORE + "detector/devices", "GET").then(function (r) {
+        if (dead) return;
+        det.hidden = false;
+        if (r.status === 404) { picker.hidden = true; detForm.hidden = true; say(detNote, "这个版本的后端还不支持在网页上改检测设置（需要 nexus-core v2.5）。"); return; }
+        if (!r.ok) { picker.hidden = true; detForm.hidden = true; say(detMsg, "设备列表加载失败：" + detWhy(r), true); return; }
+        devices = (r.body && r.body.devices) || [];
+        picker.textContent = "";
+        devices.forEach(function (d) { var seen = [d.lastUploadAt, d.lastFetchAt].filter(Boolean).sort().pop(); picker.appendChild(new Option(d.deviceId + " · " + (seen ? "最近活动 " + new Date(seen).toLocaleString() : "还没见过活动"), d.deviceId)); });
+        picker.hidden = !devices.length;
+        if (!devices.length) { detForm.hidden = true; say(detNote, "还没有设备。在电脑上装好 ai-detector、打开同步之后，它会出现在这里。"); return; }
+        picker.value = devices[0].deviceId;
+        return loadDevice(devices[0].deviceId);
+      });
+    }
+    picker.addEventListener("change", function () {
+      if (!dirtyEl.hidden && !window.confirm("这台设备的改动还没保存，换设备就丢了。继续？")) { picker.value = device; return; }
+      loadDevice(picker.value);
+    });
+    detForm.addEventListener("input", detSync); detForm.addEventListener("change", detSync);
+    detForm.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      if (detBusy || !base) return;
+      say(detMsg, ""); var doc = readForm(), bad = validate(doc);
+      Object.keys(errs).forEach(function (k) { errs[k].hidden = !bad[k]; errs[k].textContent = bad[k] || ""; });
+      if (Object.keys(bad).length) { say(detMsg, "有几项要先改一下。", true); return; }
+      detBusy = true; detSync();
+      var id = device;
+      request(CORE + "detector/settings?deviceId=" + encodeURIComponent(id), "PUT", doc).then(function (r) {
+        detBusy = false;
+        if (id !== device) return;
+        if (r.ok) { fillForm(r.body); say(detMsg, "已保存。检测程序下一轮（最多 5 分钟）起按这份设置处理，已经上传的不会改。", false); return; }
+        say(detMsg, "保存失败：" + detWhy(r), true); detSync();
+      });
+    });
+    resetBtn.addEventListener("click", function () {
+      if (detBusy || !window.confirm("删掉网页上给这台设备的设置？它会改回用本机的配置文件。")) return;
+      detBusy = true; detSync(); say(detMsg, "");
+      var id = device;
+      request(CORE + "detector/settings?deviceId=" + encodeURIComponent(id), "DELETE").then(function (r) {
+        detBusy = false;
+        if (id !== device) return;
+        if (!r.ok) { say(detMsg, "恢复默认失败：" + detWhy(r), true); detSync(); return; }
+        fillForm({ deviceId: id, settings: null, updatedAt: null });
+        say(detMsg, "已删掉网页上的设置，这台设备下一轮起用它本机的配置文件。", false);
+      });
+    });
+
+    function loadRules() {
+      return request(CORE + "detector/rules", "GET").then(function (r) {
+        if (dead) return;
+        rulesDoc = r.ok && r.body && typeof r.body.aiDirectRules === "boolean" ? r.body : null; repaint();
+      });
+    }
+
+    root.appendChild(tier);   // 卡的顺序：令牌、AI 权限、活动检测、分类
     return {
       el: root,
-      load: function () { loadTokens(); loadPermissions(); },
+      load: function () { loadTokens(); loadAccount(); loadRules(); loadDevices(); },
       destroy: function () { dead = true; forget(); window.removeEventListener("pagehide", forget); }
     };
   };

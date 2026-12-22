@@ -61,7 +61,7 @@ def _open(st: Stage) -> None:
 def test_three_cards_in_order_default_is_the_seven_day_uneven_ruler_and_esc_closes(browser, base) -> None:  # noqa: F811  十六·2
     with open_stage(browser, base, width=1600, setup=_day) as st:
         _open(st)
-        assert st.page.locator(".hp-card h3").all_inner_texts() == ["用时", "逐任务用时", "窗口记录", "设置"]
+        assert st.page.locator(".hp-card h3").all_inner_texts()[:3] == ["用时", "逐任务用时", "窗口记录"] and st.page.locator(".hs-title").inner_text() == "设置"
         assert st.page.locator('.hp-range-btn[aria-pressed="true"]').count() == 0          # 日 / 周 / 最近 x 小时都不选中
         assert st.page.locator(".hp-hours").count() == 0
         assert st.page.locator('.hp-range-btn[data-range="hours"]').inner_text() == "最近 3 小时"
