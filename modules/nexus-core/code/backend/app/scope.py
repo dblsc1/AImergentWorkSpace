@@ -20,6 +20,7 @@ from typing import NamedTuple
 SCOPE_HEADER = b"x-nexus-scope"
 ANONYMOUS_HEADER = b"x-nexus-anonymous"
 SAME_HOST_HEADER = b"x-nexus-same-host"  # v2.43：网关说「请求来自本机」（gateway.v1 第十节）
+PORT_HEADER = b"x-nexus-port"  # v2.66：网关说「请求从哪个端口进来」（gateway.v1 第十三节）；只有恰好一个、值恰为 admin 才算管理端口
 SCOPES = ("report", "read", "write")
 #: 上报面：恰好这五个 POST（v2.63 加 usage），路径全匹配（结尾多一个 / 也不算）。
 REPORT = re.compile(r"/api/core/agents/(?:start|[^/]+/(?:phase|stop|heartbeat|usage))")
@@ -31,6 +32,7 @@ class Caller(NamedTuple):
     scope: str | None  # None = 没有范围头（人的会话 / 对内直连 / 老网关）
     anonymous: bool
     same_host: bool = False  # 本机发来的（只看 == "1"）；匿名 + 本机 = 开已核实的运行
+    admin_port: bool = False  # 从管理端口进来的（头恰好一个、去掉首尾空白后恰为 admin；大小写、重复、别的值一律不算）
 
 
 _current: ContextVar[Caller] = ContextVar("caller", default=Caller(None, False))
@@ -65,7 +67,7 @@ class ScopeMiddleware:
         if scope_["type"] != "http" or scope_["path"] in _EXEMPT:
             await self.app(scope_, receive, send)
             return
-        scopes, anonymous, same_host = [], False, False
+        scopes, ports, anonymous, same_host = [], [], False, False
         for name, value in scope_.get("headers") or ():
             if name.lower() == SCOPE_HEADER:
                 scopes.append(value.decode("latin-1"))
@@ -73,6 +75,8 @@ class ScopeMiddleware:
                 anonymous = anonymous or value != b""
             elif name.lower() == SAME_HOST_HEADER:
                 same_host = same_host or value == b"1"
+            elif name.lower() == PORT_HEADER:
+                ports.append(value.strip(b" \t"))
         raw = scopes[0] if scopes else ""
         scope = "report" if anonymous else (raw or None)
         # 同一个头出现两次（网关只会给一个）= 有人在网关之外拼请求：不挑，拒绝
@@ -85,7 +89,8 @@ class ScopeMiddleware:
                           + ("只能上报代理运行（POST /api/core/agents/...）" if scope == "report"
                              else "只读：只能 GET，或上报代理运行"))
             return
-        token = _current.set(Caller(scope, anonymous, anonymous and same_host))  # 只有匿名才认「本机」
+        admin_port = len(ports) == 1 and ports[0] == b"admin"
+        token = _current.set(Caller(scope, anonymous, anonymous and same_host, admin_port))  # 只有匿名才认「本机」
         try:
             await self.app(scope_, receive, send)
         finally:

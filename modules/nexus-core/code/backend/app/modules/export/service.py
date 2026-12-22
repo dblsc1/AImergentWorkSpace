@@ -24,6 +24,8 @@ from ...tenant import current as current_tenant
 from ..activity import live_ask
 from ..events import service as events_service
 from ..planner import service as planner_service
+from ..private_folders import snapshot as private_folders_snapshot
+from ..private_usage import snapshot as private_usage_snapshot
 from ..projector.handlers import current as current_projection
 from ..projector.handlers import daily_stats as daily_stats_projection
 from ..timer import service as timer_service
@@ -38,6 +40,8 @@ def export_all() -> dict:
     """
     bars = timer_service.export_unplaced()
     asked = live_ask.export_asked()
+    switch, private_folders = private_folders_snapshot.export()
+    private_usage = private_usage_snapshot.export()
     return {
         "zones": planner_service.list_zones(),
         "projects": planner_service.list_projects(),
@@ -52,4 +56,7 @@ def export_all() -> dict:
         "exportedAt": datetime.now(timezone.utc).isoformat(),
         **({"timerUnplaced": bars} if bars else {}),  # v2.44 白条；没有就不出这个键
         **({"activityAsked": asked} if asked else {}),
+        **({"privateFolderSwitch": switch} if switch else {}),  # v2.66；没有就不出这些键
+        **({"privateFolders": private_folders} if private_folders else {}),
+        **({"privateUsage": private_usage} if private_usage else {}),
     }

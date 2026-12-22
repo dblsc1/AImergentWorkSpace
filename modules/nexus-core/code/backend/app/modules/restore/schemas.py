@@ -32,6 +32,10 @@ class RestoreRequest(BaseModel):
     agentNameRules: list[dict[str, Any]] = []
     #: onboarding.v1「三」只问一次；旧快照没有这个键。
     activityAsked: list[dict[str, Any]] = []
+    #: v2.66 私人文件夹：开关、清单、用量；旧快照没有这些键。
+    privateFolderSwitch: dict[str, Any] | None = None
+    privateFolders: list[dict[str, Any]] = []
+    privateUsage: list[dict[str, Any]] = []
     #: 原样接受、忽略。
     exportedAt: str | None = None
 

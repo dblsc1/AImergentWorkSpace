@@ -27,6 +27,8 @@ from ..activity import live_ask
 from ..events import service as events_service
 from ..planner import service as planner_service
 from ..planner.errors import InvalidInputError, StalePlanError
+from ..private_folders import snapshot as private_folders_snapshot
+from ..private_usage import snapshot as private_usage_snapshot
 from ..projector.rebuild import rebuild
 from ..timer import service as timer_service
 
@@ -180,6 +182,8 @@ def restore(
     _check_unplaced(snapshot.get("timerUnplaced") or [])
     place_rules = _check_place_rules(snapshot.get("agentPlaceRules"))
     _check_asked(snapshot.get("activityAsked") or [])
+    private_switch, private_folders = private_folders_snapshot.check(snapshot.get("privateFolderSwitch"), snapshot.get("privateFolders") or [])
+    private_usage = private_usage_snapshot.check(snapshot.get("privateUsage") or [])
     _ensure_empty()
 
     expected = _checksum(snapshot)
@@ -211,4 +215,6 @@ def restore(
         and isinstance(r.get("name"), str) and 1 <= len(r["name"]) <= 64])
     if snapshot.get("activityAsked"):
         live_ask.restore_asked(snapshot["activityAsked"])
+    private_folders_snapshot.restore(private_switch, private_folders)  # v2.66
+    private_usage_snapshot.restore(private_usage)
     return {"dryRun": False, "checksum": expected, "summary": summary, "rebuilt": rebuild()}

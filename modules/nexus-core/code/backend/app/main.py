@@ -11,6 +11,9 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
 from .config import settings
@@ -41,6 +44,7 @@ from .modules.planner.unified_router import router as planner_unified_router
 from .modules.prefs.router import router as prefs_router
 from .modules.prefs.service import ConflictError as PrefsConflictError
 from .modules.projector.rebuild import backfill_lanes_if_empty
+from .modules.private_folders.router import router as private_folders_router
 from .modules.private_usage.router import router as private_usage_router
 from .modules.restore.router import router as restore_router
 from .modules.restore.service import NotEmptyError
@@ -107,7 +111,8 @@ def health() -> dict[str, str]:
 app.include_router(events_router, prefix=API_PREFIX)
 app.include_router(timer_router, prefix=API_PREFIX)
 app.include_router(agents_router, prefix=API_PREFIX)  # v2.1 AI 代理运行
-app.include_router(private_usage_router, prefix=API_PREFIX)  # v2.65 私人文件夹只报用量
+app.include_router(private_folders_router, prefix=API_PREFIX)  # v2.66 私人文件夹清单
+app.include_router(private_usage_router, prefix=API_PREFIX)  # v2.66 私人文件夹只报用量
 app.include_router(sessions_router, prefix=API_PREFIX)  # v2.11 改挂未分类时间
 app.include_router(planner_unified_router, prefix=API_PREFIX)
 app.include_router(views_router, prefix=API_PREFIX)
@@ -261,6 +266,17 @@ def too_many_anonymous_runs(_request: Request, exc: Exception) -> JSONResponse:
 def too_many_reports(_request: Request, exc: Exception) -> JSONResponse:
     """契约 v2.20：别的作者已有 5 份待批准的报告。429——请求合法，等人处理旧的再来。"""
     return JSONResponse(status_code=429, content={"detail": str(exc)})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """默认的 422；唯一不同：请求里带孤立代理码点（``"\\ud800"``）时默认体里回显的 ``input`` 编不成 UTF-8，
+    会变成 500——这时去掉回显，照样 422（v2.66：路径、clientKey 都是员工填的字符串）。"""
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except UnicodeEncodeError:
+        return JSONResponse(status_code=422, content={"detail": jsonable_encoder(
+            [{k: v for k, v in err.items() if k not in ("input", "ctx")} for err in exc.errors()])})
 
 
 @app.exception_handler(UnprocessableError)

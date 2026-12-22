@@ -1,7 +1,5 @@
-"""私人文件夹只报用量（契约 v2.65；对外协议 ``contracts/agent.lane.v1``「私人文件夹」）。
-
-要害：只存按天的 token 合计与有无申报；累计值取最大、两台机器相加、``declared`` 每台机器最近一次为准、任一台为真即真；
-write 令牌才能报，read 能读，report / 匿名两头都不通。
+"""私人用量（契约 v2.66）：只有这个租户此刻有算数的文件夹才收；累计值取最大、两台机器相加；
+write 令牌才能报、只在员工一边，read 能读，report / 匿名两头都不通。
 """
 
 from __future__ import annotations
@@ -11,12 +9,33 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 URL = "/api/core/agents/private-usage"
+FOLDERS = "/api/core/agents/private-folders"
 A = {"X-Nexus-Tenant": "ch_aaaa"}
 B = {"X-Nexus-Tenant": "ch_bbbb"}
+ADMIN = {"X-Nexus-Port": "admin"}
 WRITE = {"X-Nexus-Scope": "write", "Authorization": "Bearer t"}
 READ = {"X-Nexus-Scope": "read", "Authorization": "Bearer t"}
 REPORT = {"X-Nexus-Scope": "report", "Authorization": "Bearer t"}
 ANON = {"X-Nexus-Scope": "report", "X-Nexus-Anonymous": "1"}
+
+
+def _count(client, key="m1", tenant=None, path=None):
+    """让 (tenant, key) 有算数的文件夹：开关开、批准一个。"""
+    tenant = tenant or {}
+    admin = {**tenant, **ADMIN}
+    assert client.put(f"{FOLDERS}/allowed", json={"allowed": True}, headers=admin).status_code == 200
+    resp = client.post(FOLDERS, json={"path": path or f"/home/{key}/secret", "clientKey": key}, headers=tenant)
+    assert resp.status_code in (200, 201), resp.text
+    done = client.post(f"{FOLDERS}/decision", json={"id": resp.json()["id"], "decision": "approved"}, headers=admin)
+    assert done.status_code == 200, done.text
+    return resp.json()["id"]
+
+
+@pytest.fixture()
+def counted(client):
+    """默认租户（u_local）带着 m1 / m2 两台机器的已批准文件夹。"""
+    _count(client, "m1")
+    _count(client, "m2")
 
 
 def _day(offset: int = 0) -> str:
@@ -28,7 +47,7 @@ def _tokens(i=0, c=0, o=0, r=0) -> dict:
 
 
 def _post(client, *, headers=None, expect=200, **over):
-    body = {"date": _day(), "clientKey": "m1", "declared": True, **over}
+    body = {"date": _day(), "clientKey": "m1", **over}
     resp = client.post(URL, json=body, headers=headers or {})
     assert resp.status_code == expect, resp.text
     return resp.json()
@@ -40,24 +59,101 @@ def _get(client, query="", headers=None, expect=200):
     return resp.json()
 
 
-def test_nothing_reported_is_all_zero_and_not_declared(client):
-    assert _get(client) == {"declared": False, "tokens": _tokens(), "days": []}
+def _folder_ids(client, tenant=None):
+    return [f["id"] for f in client.get(FOLDERS, headers=tenant or {}).json()["folders"]]
 
 
-def test_report_without_tokens_counts_zero_and_declares(client):
+# ---------------------------------------------------------------- 谁的用量才收
+
+
+def test_refused_without_any_folder_and_nothing_is_stored(client):
+    _post(client, expect=403)
+    assert _get(client) == {"tokens": _tokens(), "days": []}
+
+
+def test_refused_while_the_folder_is_only_pending(client):
+    client.put(f"{FOLDERS}/allowed", json={"allowed": True}, headers=ADMIN)
+    client.post(FOLDERS, json={"path": "/home/a", "clientKey": "m1"})
+    _post(client, expect=403)
+
+
+def test_refused_when_the_switch_is_off_even_with_an_approved_folder(client):
+    _count(client)
+    client.put(f"{FOLDERS}/allowed", json={"allowed": False}, headers=ADMIN)
+    _post(client, expect=403)
+
+
+def test_refused_when_the_approved_folder_has_another_client_key(client):
+    _count(client, "m1")
+    _post(client, clientKey="m2", expect=403)
+    _post(client, clientKey="m1")
+
+
+@pytest.mark.parametrize("change", ["rejected", "withdrawn"])
+def test_refused_after_approval_is_revoked_or_withdrawn(client, change):
+    folder_id = _count(client)
+    _post(client)
+    if change == "rejected":
+        client.post(f"{FOLDERS}/decision", json={"id": folder_id, "decision": "rejected"}, headers=ADMIN)
+    else:
+        client.post(f"{FOLDERS}/withdraw", json={"id": folder_id})
+    _post(client, expect=403)
+    assert _get(client)["tokens"] == _tokens()  # 之前报过的 0 照读；被拒的没写
+
+
+def test_accepted_again_after_switch_back_on_and_one_other_folder_is_enough(client):
+    _count(client, "m1", path="/a")
+    folder = client.post(FOLDERS, json={"path": "/b", "clientKey": "m1"}).json()
+    client.post(f"{FOLDERS}/decision", json={"id": folder["id"], "decision": "rejected"}, headers=ADMIN)
+    _post(client)  # /a 仍批准着
+    client.put(f"{FOLDERS}/allowed", json={"allowed": False}, headers=ADMIN)
+    _post(client, expect=403)
+    client.put(f"{FOLDERS}/allowed", json={"allowed": True}, headers=ADMIN)
+    _post(client)
+
+
+def test_admin_port_cannot_report_usage(client, counted):
+    _post(client, headers=ADMIN, expect=403)
+    assert _get(client, headers=ADMIN) == {"tokens": _tokens(), "days": []}  # 读两边都行
+    assert _get(client)["days"] == []
+
+
+def test_admin_header_variants_are_not_admin_for_reporting(client, counted):
+    for value in ("Admin", "admin, admin", "user"):
+        _post(client, headers={"X-Nexus-Port": value})  # 不是管理端口 = 员工一边
+    assert client.post(URL, json={"date": _day(), "clientKey": "m1"},
+                       headers=[("X-Nexus-Port", "admin"), ("X-Nexus-Port", "admin")]).status_code == 200
+
+
+# ---------------------------------------------------------------- 用量本身
+
+
+def test_nothing_reported_is_all_zero(client):
+    assert _get(client) == {"tokens": _tokens(), "days": []}
+
+
+def test_report_without_tokens_counts_zero(client, counted):
     out = _post(client)
-    assert out == {"date": _day(), "declared": True, "tokens": _tokens()}
-    assert _get(client) == {"declared": True, "tokens": _tokens(), "days": [{"date": _day(), "tokens": _tokens()}]}
+    assert out == {"date": _day(), "tokens": _tokens()}
+    assert _get(client) == {"tokens": _tokens(), "days": [{"date": _day(), "tokens": _tokens()}]}
 
 
-def test_cumulative_values_keep_the_maximum_per_field(client):
+def test_cumulative_values_keep_the_maximum_per_field(client, counted):
     _post(client, tokens=_tokens(100, 50, 20, 5))
     out = _post(client, tokens=_tokens(80, 70, 30, 1))  # 乱序 / 重启后从小数报起：每个数各取大
     assert out["tokens"] == _tokens(100, 70, 30, 5)
     assert _get(client)["tokens"] == _tokens(100, 70, 30, 5)
 
 
-def test_two_client_keys_add_up_and_days_are_ascending(client):
+def test_max_holds_under_concurrent_reports(client, counted):
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda n: _post(client, tokens=_tokens(n, n, n, n)), range(1, 40)))
+    assert _get(client)["tokens"] == _tokens(39, 39, 39, 39)
+
+
+def test_two_client_keys_add_up_and_days_are_ascending(client, counted):
     _post(client, clientKey="m1", tokens=_tokens(10, 0, 4, 0))
     out = _post(client, clientKey="m2", tokens=_tokens(5, 1, 3, 2))
     assert out["tokens"] == _tokens(15, 1, 7, 2)
@@ -68,39 +164,50 @@ def test_two_client_keys_add_up_and_days_are_ascending(client):
     assert _get(client)["tokens"] == _tokens(15, 1, 7, 2)  # 缺省 = 今天
 
 
-def test_declared_latest_wins_per_client_key_and_any_true_across_keys(client):
-    _post(client, clientKey="m1", declared=True)
-    assert _get(client)["declared"] is True
-    _post(client, clientKey="m1", declared=False)
-    assert _get(client)["declared"] is False
-    _post(client, clientKey="m2", declared=True)
-    assert _get(client)["declared"] is True
-    _post(client, clientKey="m2", declared=False)
-    assert _get(client)["declared"] is False
+def test_totals_per_day(client, counted):
+    _post(client, date=_day(-2), tokens=_tokens(3, 0, 0, 0))
+    _post(client, date=_day(-2), clientKey="m2", tokens=_tokens(4, 0, 0, 0))
+    _post(client, date=_day(0), tokens=_tokens(0, 0, 9, 0))
+    got = _get(client, f"?from={_day(-2)}&to={_day()}")
+    assert got["days"] == [{"date": _day(-2), "tokens": _tokens(7)}, {"date": _day(), "tokens": _tokens(0, 0, 9, 0)}]
+    assert got["tokens"] == _tokens(7, 0, 9, 0)
 
 
-def test_declared_is_not_limited_to_the_date_range(client):
-    _post(client, date=_day(-20), declared=True)
-    assert _get(client, f"?from={_day()}&to={_day()}") == {"declared": True, "tokens": _tokens(), "days": []}
+def test_the_declared_field_is_gone(client, counted):
+    _post(client, declared=True, expect=422)
+    _post(client, declared=False, expect=422)
+    assert "declared" not in _post(client)
+    assert "declared" not in _get(client)
+
+
+def test_twenty_client_keys_per_tenant_and_a_21st_is_422(client):
+    for i in range(20):
+        _count(client, f"k{i}")
+        _post(client, clientKey=f"k{i}", tokens=_tokens(i))
+    _count(client, "k20")
+    _post(client, clientKey="k20", expect=422)
+    out = _post(client, clientKey="k5", tokens=_tokens(100))  # 已有的 key 照常
+    assert out["tokens"]["input"] == sum(range(20)) - 5 + 100
+    _count(client, "k0", tenant=B)  # 别的租户有自己的 20
+    _post(client, clientKey="k0", headers=B)
 
 
 @pytest.mark.parametrize("over", [
     {"date": _day(2)}, {"date": _day(-32)}, {"date": "2026-02-30"}, {"date": "26-1-1"},
     {"clientKey": ""}, {"clientKey": "x" * 129},
-    {"declared": 1}, {"declared": "true"},
     {"tokens": {"input": 1}}, {"tokens": _tokens(1, 2, 0, 0)}, {"tokens": _tokens(-1, 0, 0, 0)},
-    {"folder": "/home/x/secret"}, {"model": "gpt"}, {"project": "p"},
+    {"folder": "/home/x/secret"}, {"model": "gpt"}, {"project": "p"}, {"declared": True},
 ])
-def test_body_rules_422(client, over):
+def test_body_rules_422(client, counted, over):
     _post(client, expect=422, **over)
 
 
-def test_missing_declared_or_date_is_422(client):
-    assert client.post(URL, json={"date": _day(), "clientKey": "m"}).status_code == 422
-    assert client.post(URL, json={"clientKey": "m", "declared": True}).status_code == 422
+def test_missing_date_or_client_key_is_422(client, counted):
+    assert client.post(URL, json={"clientKey": "m1"}).status_code == 422
+    assert client.post(URL, json={"date": _day()}).status_code == 422
 
 
-def test_date_edges_are_accepted(client):
+def test_date_edges_are_accepted(client, counted):
     _post(client, date=_day(1))
     _post(client, date=_day(-31))
 
@@ -116,30 +223,36 @@ def test_span_of_92_days_is_fine(client):
     assert _get(client, f"?from={_day(-91)}&to={_day()}")["days"] == []
 
 
+# ---------------------------------------------------------------- 范围与租户
+
+
 def test_scope_matrix(client):
+    _count(client)
     _post(client, headers=WRITE)
-    assert _get(client, headers=WRITE)["declared"] is True
-    assert _get(client, headers={"X-Nexus-Scope": "read"})["declared"] is True  # 管理员看成员
-    assert _get(client, headers=READ)["declared"] is True
-    body = {"date": _day(), "clientKey": "m1", "declared": True}
-    for headers in (READ, REPORT, ANON):
-        assert client.post(URL, json=body, headers=headers).status_code == 403
-    for headers in (REPORT, ANON):
+    assert _get(client, headers=WRITE)["tokens"] == _tokens()
+    assert _get(client, headers={"X-Nexus-Scope": "read"})["days"]  # 管理员看成员
+    assert _get(client, headers=READ)["days"]
+    assert _get(client, headers={**READ, **ADMIN})["days"]
+    body = {"date": _day(), "clientKey": "m1"}
+    for headers in (READ, REPORT, ANON, {**READ, **ADMIN}, {**WRITE, **ADMIN}):
+        assert client.post(URL, json=body, headers=headers).status_code == 403, headers
+    for headers in (REPORT, ANON, {**ANON, **ADMIN}):
         assert client.get(URL, headers=headers).status_code == 403
 
 
-def test_tenants_do_not_see_each_other(client):
+def test_tenants_do_not_see_or_use_each_others_folders(client):
+    _count(client, tenant=A)
+    _post(client, headers=B, expect=403)  # A 的批准不算 B 的
     _post(client, headers=A, tokens=_tokens(9, 0, 9, 0))
-    _post(client, headers=B, clientKey="m1", declared=False, tokens=_tokens(1, 0, 1, 0))
-    assert _get(client, headers=A) == {"declared": True, "tokens": _tokens(9, 0, 9, 0),
+    assert _get(client, headers=A) == {"tokens": _tokens(9, 0, 9, 0),
                                        "days": [{"date": _day(), "tokens": _tokens(9, 0, 9, 0)}]}
-    assert _get(client, headers=B)["declared"] is False
-    assert _get(client, headers=B)["tokens"] == _tokens(1, 0, 1, 0)
+    assert _get(client, headers=B) == {"tokens": _tokens(), "days": []}
+    assert _get(client) == {"tokens": _tokens(), "days": []}
 
 
-def test_nothing_about_folders_is_stored(client):
+def test_nothing_about_folders_is_stored_with_the_usage(client, counted):
     from app.repo import get_db  # noqa: PLC0415
 
     _post(client, tokens=_tokens(1, 0, 1, 0))
-    docs = list(get_db()["agent_private_usage"].find({}, {"_id": 0})) + list(get_db()["agent_private_declared"].find({}, {"_id": 0}))
-    assert docs and all(set(d) <= {"user", "date", "clientKey", "declared", "receivedAt", *_tokens()} for d in docs)
+    docs = list(get_db()["agent_private_usage"].find({}, {"_id": 0}))
+    assert docs and all(set(d) <= {"user", "date", "clientKey", *_tokens()} for d in docs)
