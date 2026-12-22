@@ -243,6 +243,12 @@ def test_auth_upstream_and_extra_routes_are_replaceable(out):
     assert "location @to_login" in nginx, "gateway.v1 冻结的名字"
 
 
+def test_retired_assistant_pages_leave_no_tab_entry_in_the_meta(tmp_path):
+    """没有 nav 的纯前端模块（assistant 两页已退役）不进 installed.json 的 tabs，不把整段 summary 当页签文字。"""
+    _, meta = generate.emit(install.ROOT, install.resolve(["assistant"]), tmp_path)
+    assert [t for t in meta["tabs"] if t["module"] == "assistant"] == []
+
+
 def test_navbar_tabs_follow_installed_frontends(tmp_path):
     """只装 assistant：顶栏没有页签（两页已退役），计时芯片无去处，不出点了 404 的死页签。"""
     plan = install.resolve(["assistant"])

@@ -116,11 +116,13 @@ def emit(root: Path, plan: dict, out: Path) -> tuple[list[Path], dict]:
             )
         m = _load(mf)
         sources.append(str(mf.relative_to(root)))
-        statics += _statics(m, f"modules/{name}", mf)
+        mine = _statics(m, f"modules/{name}", mf)
+        statics += mine
         retired += _retired_pages(m, mf)
         if m.get("kind") == "static":
-            # 纯前端：没有进程可起，只有一个目录要挂。顶栏据此出页签。
-            tabs.append({"module": name, "label": str(m.get("summary", name)).split("。")[0]})
+            # 纯前端：没有进程可起，只有一个目录要挂。顶栏据此出页签；没有声明 nav 的（页面已退役）不出页签、也不进 meta。
+            if any(st.get("nav") for st in mine):
+                tabs.append({"module": name, "label": str(m.get("summary", name)).split("。")[0]})
             continue
         svc = _req(m, "service", mf)
         sname = m.get("name", name)

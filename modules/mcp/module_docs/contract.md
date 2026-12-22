@@ -176,3 +176,5 @@ v1.22（2026-10-19，nexus-core v2.34）：`list_activity_suggestions` 追加可
 v1.23（2026-10-22，nexus-core v2.35）：`list_activity_suggestions` 的 `status=confirmed` 行追加 `recordedTo`（`{projectId, projectName, taskId, taskName, via, eventId}`，当前去向、含事后改挂；`taskId` 为 null = 只记在项目的「未分类」；找不到为 null；名字过 `_screen`），pending / dismissed 行没有这个键；工具描述写明「已确认的时间没有丢」。工具数不变，不新增调用路径。
 
 v1.24（2026-10-22，nexus-core v2.36，仓主批准）：新增 `propose_change` 与 `propose_ignore_rule`（各发一个 POST、都进 `tools._PROPOSE`）；`reason` 必填且非空白，缺则 `400` 不发请求。`list_projects.proposals` 追加 `kind: change` / `ignore` 条目，`titleContains` 不外传，只给 `hasTitleFilter`。工具分类与计数改为 23 / 22 / 13。测试：`tests/test_mcp.py` 的 `test_propose_change_*`。
+
+- **2026-12-22 更正（追加）**：上文「人在「待批准」页批准」一律读作「在蜂巢页右上角「AI 决策」批准」；「待批准」页（`/assistant/`）已退役，网关 302 到 `/hive/`（`gateway.v1` 第十二节）。

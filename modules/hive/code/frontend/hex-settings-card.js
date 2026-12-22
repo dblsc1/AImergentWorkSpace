@@ -27,12 +27,15 @@
     return doc;
   }
   // ── 活动检测（按设备；原 modules/assistant 的 settings.js） ──
+  // 仓主 2026-12-22 定：离开判定 3 分钟、终端按标签页分段开；这两项页面上没有控件，只是没存过网页设置的设备的缺省，管理员以后可以改。
+  // 已经存过网页设置的设备，这两项（和别的页面上没有的键）原样带回，不覆盖。
+  var NEW_DEVICE_DEFAULTS = { afkThresholdMinutes: 3, segmentByTitle: true };
   var DEFAULTS = {
     schemaVersion: 1,
     privacy: { paths: "full", pathWhitelist: [], titles: "keep", appOnly: true, appOnlyApps: null, browser: "domain", queryStrings: true,
       emails: true, phones: true, addresses: true, ips: true, usernames: true, longNumbers: true },
-    idle: { afkThresholdMinutes: 0, audibleAsPresent: false, focusAppsEnabled: false, focusApps: null, focusMaxMinutes: 60, idleSuggestions: false },
-    segmentByTitle: true, segmentByTitleApps: null, autoTrack: false
+    idle: { afkThresholdMinutes: NEW_DEVICE_DEFAULTS.afkThresholdMinutes, audibleAsPresent: false, focusAppsEnabled: false, focusApps: null, focusMaxMinutes: 60, idleSuggestions: false },
+    segmentByTitle: NEW_DEVICE_DEFAULTS.segmentByTitle, segmentByTitleApps: null, autoTrack: false
   };
   var LIST_LIMITS = { "privacy.pathWhitelist": [20, 200], "privacy.appOnlyApps": [200, 64] };
   function getPath(obj, key) { return key.split(".").reduce(function (o, k) { return o == null ? undefined : o[k]; }, obj); }
@@ -83,7 +86,7 @@
     if (status === 0) return "网络请求失败。";
     return "没成功（HTTP " + status + (code ? "，" + code : "") + "）。";
   }
-  var S = { SCOPE_NAME: SCOPE_NAME, DEFAULTS: DEFAULTS, snippets: snippets, day: day, describe: describe, accountDoc: accountDoc, validate: validate, checkPattern: checkPattern, lines: lines, getPath: getPath, setPath: setPath, withPresence: withPresence, why: why };
+  var S = { NEW_DEVICE_DEFAULTS: NEW_DEVICE_DEFAULTS, SCOPE_NAME: SCOPE_NAME, DEFAULTS: DEFAULTS, snippets: snippets, day: day, describe: describe, accountDoc: accountDoc, validate: validate, checkPattern: checkPattern, lines: lines, getPath: getPath, setPath: setPath, withPresence: withPresence, why: why };
   if (typeof module !== "undefined" && module.exports) { module.exports = S; return; }
   window.HexSettingsCard = S;
 
@@ -95,7 +98,7 @@
     var BASE = (o && o.base) || (typeof self !== "undefined" && self.HONEYCOMB_BASE) || "/";
     var AUTH = BASE + "api/auth/", CORE = BASE + "api/core/";
     var dead = false, secret = "", acct = null, rulesDoc = null, busy = false;
-    var root = el("div", "hs-section"); root.dataset.card = "settings"; root.appendChild(el("h2", "hs-title", "设置"));
+    var root = el("div", "hs-section"); root.dataset.card = "settings";  root.appendChild(el("h2", "hs-title", "设置"));
 
     function request(url, method, body, headers) {
       var init = { method: method, cache: "no-store", headers: Object.assign({}, headers || {}) };
@@ -350,7 +353,7 @@
       ["segmentByTitle", "segmentByTitleApps", "autoTrack"].forEach(function (k) { if (base[k] === undefined) base[k] = DEFAULTS[k]; });
       writeForm(base); baseline = JSON.stringify(readForm());
       Object.keys(errs).forEach(function (k) { errs[k].hidden = true; });
-      detForm.hidden = false; say(detNote, body.settings ? "" : "这台设备还没在网页上设过，用的是它本机的配置文件。下面是缺省值；保存之后以这里为准。");
+      detForm.hidden = false; say(detNote, "");
       detRepaint(); detSync();
     }
     function detRepaint() {   // 三级分类打开：显示「键盘和鼠标」、藏起 autoTrack（旧路径）；关着反之
@@ -358,7 +361,11 @@
       inputRow.hidden = !on; autoRow.hidden = on;
     }
     repainters.push(detRepaint);
-    function detWhy(r) { return r.status === 403 ? "服务器不让改（403）：" + r.body.detail + "。设置只能在登录后的网页上改，设备令牌只能读。" : (r.body && typeof r.body.detail === "string" ? r.body.detail : "请求失败（HTTP " + r.status + "）"); }
+    function detWhy(r) {   // 403 来自网关时体不是 JSON：r.body 可能是 null
+      var detail = r && r.body && typeof r.body.detail === "string" ? r.body.detail : "";
+      if (r && r.status === 403) return "服务器不让改（403）" + (detail ? "：" + detail : "") + "。设置只能在登录后的网页上改，设备令牌只能读。";
+      return detail || "请求失败（HTTP " + (r ? r.status : 0) + "）";
+    }
     function loadDevice(id) {
       device = id; detBusy = true; detSync(); say(detMsg, "");
       return request(CORE + "detector/settings?deviceId=" + encodeURIComponent(id), "GET").then(function (r) {
@@ -426,7 +433,14 @@
     root.appendChild(tier);   // 卡的顺序：令牌、AI 权限、活动检测、分类
     return {
       el: root,
-      load: function () { loadTokens(); loadAccount(); loadRules(); loadDevices(); },
+      load: function () {
+        request(AUTH + "me", "GET").then(function (r) {
+          if (dead) return;
+          // 管理员在看成员时令牌接口按管理员自己的会话答：只藏「Agent 令牌」、不请求它；me 读不到或没有 viewing：照常
+          if (!(r.ok && r.body && r.body.viewing)) loadTokens();
+          loadAccount(); loadRules(); loadDevices();
+        });
+      },
       destroy: function () { dead = true; forget(); window.removeEventListener("pagehide", forget); }
     };
   };

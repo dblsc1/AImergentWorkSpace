@@ -37,6 +37,8 @@ bad.privacy.pathWhitelist = new Array(21).fill("a");
 assert.ok(S.validate(bad)["privacy.pathWhitelist"].includes("最多 20 条"));
 bad.privacy.pathWhitelist = []; bad.privacy.appOnlyApps = ["x".repeat(65)];
 assert.ok(S.validate(bad)["privacy.appOnlyApps"].includes("64"));
+assert.deepStrictEqual(S.NEW_DEVICE_DEFAULTS, { afkThresholdMinutes: 3, segmentByTitle: true });
+assert.strictEqual(S.DEFAULTS.idle.afkThresholdMinutes, 3);
 assert.strictEqual(S.checkPattern("\\p{Han}+"), "");
 assert.strictEqual(S.withPresence({ autoTrack: true }).presence, true);
 assert.strictEqual(S.withPresence({ autoTrack: true, presence: false }).presence, false);
