@@ -283,6 +283,7 @@ class Lane:
 ## 用量 `usage`（规范性，2026-12-22 追加）
 
 第五个端点：这条运行到现在用了多少 token。认证、租户同前四个；`report` 范围的令牌可以调（`contracts/auth.gate.v1` v1.5）。
+前文写「四个端点」的几处（「一」的基址与令牌范围、不带令牌的上报、「九」换服务端要满足什么）对它同样适用；适配器不实现它也是一条合法的泳道。
 实现与语义全文：nexus-core 契约「代理的 token 用量」（v2.63）。
 
 ### `POST /api/core/agents/{runId}/usage`

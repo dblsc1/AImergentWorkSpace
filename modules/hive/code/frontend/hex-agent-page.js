@@ -105,7 +105,12 @@
     return L.days.map(function (d) { return { x: d.x0, w: d.w, label: d.today ? "今天" : "周" + WEEK[new Date((d.start + d.end) / 2).getDay()] }; });
   }
   // token 用量（「三十七」）：运行带的 tokens 是它开始以来的累计值；一条运行的合计 = 输入 + 输出（缓存、推理是其中的一部分，不另加）
-  function fmtTokens(n) { return n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 1 : 2) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e5 ? 0 : 1) + "k" : String(n); }
+  function fmtTokens(n) {   // 分档按四舍五入之后的样子定，免得写出 1000k、100.0k、10.00M
+    if (n < 1e3) return String(n);
+    if (n < 99950) return (n / 1e3).toFixed(1) + "k";
+    if (n < 999500) return Math.round(n / 1e3) + "k";
+    return (n / 1e6).toFixed(n < 9995000 ? 2 : 1) + "M";
+  }
   function tokensText(t, model) {
     var parts = ["输入 " + fmtTokens(t.input) + (t.cachedInput ? "（缓存 " + fmtTokens(t.cachedInput) + "）" : ""),
       "输出 " + fmtTokens(t.output) + (t.reasoningOutput ? "（推理 " + fmtTokens(t.reasoningOutput) + "）" : "")].concat(model ? [model] : []);

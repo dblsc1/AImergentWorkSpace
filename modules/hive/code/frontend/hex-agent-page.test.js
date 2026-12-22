@@ -110,6 +110,7 @@ assert.deepStrictEqual(hist.map((x) => x.projectId), ["p_c", "p_b", "p_a", "p_z"
 // token 用量（「三十七」）：没报过的运行不带；页头只在有人报过时才多一段；合计 = 输入 + 输出
 assert.deepStrictEqual(hist.map((x) => x.tokens), [null, null, null, null]);
 assert.deepStrictEqual(["0", "999", "1.0k", "9.1k", "182k", "1.23M", "12.3M"], [0, 999, 1000, 9120, 182340, 1234567, 12345678].map(A.fmtTokens));
+assert.deepStrictEqual(["99.9k", "100k", "999k", "1.00M", "9.99M", "10.0M"], [99949, 99950, 999499, 999500, 9994999, 9995000].map(A.fmtTokens));   // 进位处不出 100.0k / 1000k / 10.00M
 assert.strictEqual(A.tokensText({ input: 182340, cachedInput: 150112, output: 9120, reasoningOutput: 3004 }, "gpt-x"), "输入 182k（缓存 150k）· 输出 9.1k（推理 3.0k）· gpt-x");
 assert.strictEqual(A.tokensText({ input: 500, cachedInput: 0, output: 20, reasoningOutput: 0 }, null), "输入 500 · 输出 20");
 const tk = [run("u1", "k", "n", [seg("09:00:00", "09:30:00", "p_a")], { tokens: { input: 1000, cachedInput: 400, output: 200, reasoningOutput: 50 }, model: "gpt-x" }), run("u2", "k", "n", [seg("10:00:00", "10:30:00", "p_a")])];

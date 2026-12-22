@@ -248,7 +248,7 @@ auth.gate v1.4 让设备令牌带范围（`report` / `read` / `write`），并�
   （auth.gate.v1「部署要求」）。
 - **手写门的部署方**：第四节那四行照旧可用。但如果你的 location 自己转给 nexus-core 或 MCP，要把上面四行也写上——
   否则后端看不到范围，只剩认证服务那一道。不带凭据的请求到不了你的路由：认证服务只对
-  `<前缀>api/core/agents/…` 的四个上报端点放行匿名。
+  `<前缀>api/core/agents/…` 的四个上报端点放行匿名（`auth.gate.v1` v1.5 起加 `usage`，共五个）。
 - **匿名上报的限速**：`<前缀>api/core/` 这条 location 上有一个专用的限速区 `honeycomb_anon`：
   **不带 `Authorization` 头**、`POST` 到 `/api/core/agents/` 下的请求，按客户端地址每分钟 120 个、突发 60 个，
   超了回 `429`。带令牌的请求不进这个区（网页会话的这类请求也算在内——页面不发这种请求）。前面还有一层反代时，
