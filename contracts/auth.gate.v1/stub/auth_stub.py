@@ -59,6 +59,7 @@
     AUTH_TOKEN_DAYS      设备令牌有效期天数，默认 365
     AUTH_ANONYMOUS_REPORT  默认 true：单人模式下不带凭据的请求可以上报代理运行（只写泳道，读不到任何东西）。
                          **能连到端口的人都能写**——端口对外开放时请设 false
+    AUTH_TEAM_ADMINS     （v1.6）逗号分隔的账号名；这些账号能在「团队」页只读地看别的账号的数据。空 = 关
 
 为什么不给默认口令
   给了就一定会有人原样部署上公网。关键配置不许弱默认值 ——
@@ -107,6 +108,8 @@ MAX_LABEL = 64
 MAX_TOKENS = 100  # 每个身份名下未到期的 hct2 令牌上限（吊销 = 删记录，立即腾出名额）
 MAX_TOKENS_TOTAL = 1000  # 全部身份加起来的上限：令牌文件与内存视图有硬顶，不随身份数（含已删账号的残留）无限长
 TOKEN_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+VIEW_COOKIE_NAME = COOKIE_NAME + "_view"  # v1.6：团队管理员「看某个成员」的 cookie
+VIEW_TTL = 8 * 3600
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -141,6 +144,8 @@ TOKENS_FILE = os.environ.get("AUTH_TOKENS_FILE", "").strip() or (
 TOKEN_TTL = int(os.environ.get("AUTH_TOKEN_DAYS", "365")) * 86400
 # v1.4 匿名上报：仓主定缺省开（「没有 token 的请求只能上报」）。只在单人模式生效，见 _verify。
 ANON_REPORT = _bool("AUTH_ANONYMOUS_REPORT", True)
+# v1.6 团队管理员：账号名（小写）。空 = 功能关。只在有账号时有意义（共享口令身份永远不是管理员）。
+TEAM_ADMINS = frozenset(n.strip().lower() for n in os.environ.get("AUTH_TEAM_ADMINS", "").split(",") if n.strip())
 # 上报面（report 范围与匿名的全部权限）：恰好这五个 POST（v1.5 加 usage）。对 X-Original-URI 的**原样字节**做全匹配——
 # 不解码、不规范化：带 %XX、//、结尾斜杠、大小写不同的写法一律不在表里。这样门认的路径与 nginx
 # 规范化后转给后端的路径只可能是同一个，没有「门看是 A、后端收到 B」的缝。
@@ -566,6 +571,37 @@ def token_tenant(token: str, now: int | None = None, by_id: dict | None = None) 
     return tenant if 0 <= current - issued <= SESSION_TTL else None
 
 
+# ── 团队：管理员只读看成员（v1.6）────────────────────────────────
+# 看成员 cookie：<到期>~<管理员租户>~<成员租户>~<HMAC("view|" + 前三段 + 管理员的会话盐)>。
+# 租户 id 里可能有 "."，不含 "~"，所以用 "~" 分段。签名域 "view|" 与会话 cookie（数字开头）不同。
+
+def is_team_admin(tenant: str, by_id: dict) -> bool:
+    known = by_id.get(tenant) if tenant else None
+    return known is not None and known[0] in TEAM_ADMINS
+
+
+def issue_view_cookie_value(admin: str, member: str, sess: str, now: int | None = None) -> str:
+    payload = f"{int(time.time() if now is None else now) + VIEW_TTL}~{admin}~{member}"
+    return f"{payload}~{_sign('view|' + payload, sess)}"
+
+
+def viewed_member(view_value: str, admin: str, by_id: dict, now: int | None = None) -> tuple[str, str] | None:
+    """管理员 admin 当前在看的成员 (id, 名字)；任何一处存疑都是 None（= 当没有这个 cookie）。不做 IO、不抛。"""
+    try:
+        if not view_value or not is_team_admin(admin, by_id):
+            return None
+        payload, _, sig = view_value.rpartition("~")
+        exp_str, cookie_admin, member = payload.split("~")
+        if cookie_admin != admin or not hmac.compare_digest(sig, _sign("view|" + payload, by_id[admin][1])):
+            return None
+        if int(exp_str) <= int(time.time() if now is None else now):
+            return None
+        known = by_id.get(member)
+        return (member, known[0]) if known is not None and member != admin else None
+    except Exception:
+        return None
+
+
 # ── 设备令牌（v1.2）──────────────────────────────────────────────
 # hct1.<签发时间戳>.<纪元>.<租户>.<HMAC("device|" + 前面这段 + "|" + 会话盐)>
 # 与会话 cookie 的签名域分开（"device|" 前缀 + 不同的载荷形状），所以令牌塞进 cookie、
@@ -721,8 +757,17 @@ def _verify(headers) -> tuple[int, dict]:
         return 204, {"X-Nexus-Scope": scope, **({"X-Nexus-Tenant": tenant} if tenant else {})}
     cookie = _cookie_value(headers.get("Cookie"))
     if cookie or auths or _has_cookie(headers.get("Cookie")):  # 出示了就不降级：空 cookie / 空 Authorization 也是 401，不是匿名
-        tenant = token_tenant(cookie)
-        return (401, {}) if tenant is None else (204, {"X-Nexus-Tenant": tenant} if tenant else {})
+        by_id = ACCOUNTS.by_id  # 同一份快照：下面的管理员判断与取成员名不会跨过一次刷新
+        tenant = token_tenant(cookie, by_id=by_id)
+        if tenant is None:
+            return 401, {}
+        member = viewed_member(_cookie_value(headers.get("Cookie"), VIEW_COOKIE_NAME), tenant, by_id)
+        if member is not None:  # v1.6：管理员在只读地看这个成员——接口只放读，页面照常
+            area = _api_area(uri)
+            if area is not None and not scope_allows("read", method, uri, area):
+                return 403, {}
+            return 204, {"X-Nexus-Tenant": member[0], "X-Nexus-Scope": "read"}
+        return 204, {"X-Nexus-Tenant": tenant} if tenant else {}
     # 匿名。单人模式 = 开着共享口令、一个账号都没有：只有这时「不带租户 = u_local」是唯一的那份数据；
     # 有账号就没有可归属的租户，一律 401（宁可拒绝）。
     if ACCOUNTS.anonymous_allowed() and _report_uri(method, uri):
@@ -780,13 +825,13 @@ class FailLimiter:
 LIMITER = FailLimiter()
 
 
-def _cookie_value(header: str | None) -> str:
+def _cookie_value(header: str | None, cookie_name: str = COOKIE_NAME) -> str:
     """自己解 Cookie 头，不依赖 http.cookies —— 畸形头在那个模块里会抛。"""
     if not header:
         return ""
     for part in header.split(";"):
         name, _, value = part.strip().partition("=")
-        if name == COOKIE_NAME:
+        if name == cookie_name:
             return value
     return ""
 
@@ -797,7 +842,7 @@ def _has_cookie(header: str | None) -> bool:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "auth-gate-stub/1.4"
+    server_version = "auth-gate-stub/1.6"
     protocol_version = "HTTP/1.1"
 
     def log_request(self, code="-", size="-") -> None:
@@ -811,7 +856,8 @@ class Handler(BaseHTTPRequestHandler):
         nginx 的 auth_request 忽略 body，返 body 纯属浪费。"""
         self.send_response(code)
         for k, v in (headers or {}).items():
-            self.send_header(k, v)
+            for one in (v if isinstance(v, list) else [v]):  # Set-Cookie 可以有两条
+                self.send_header(k, one)
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -824,8 +870,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _set_cookie(self, token: str, ttl: int) -> dict:
-        bits = [f"{COOKIE_NAME}={token}", f"Path={BASE_PATH}", "HttpOnly", "SameSite=Lax", f"Max-Age={ttl}"]
+    def _set_cookie(self, token: str, ttl: int, name: str = COOKIE_NAME) -> dict:
+        bits = [f"{name}={token}", f"Path={BASE_PATH}", "HttpOnly", "SameSite=Lax", f"Max-Age={ttl}"]
         if COOKIE_SECURE:
             bits.append("Secure")
         return {"Set-Cookie": "; ".join(bits)}
@@ -851,6 +897,8 @@ class Handler(BaseHTTPRequestHandler):
             self._status_only(*verify_access(self.headers))
         elif self.path == "/api/auth/tokens":
             self._list_tokens()
+        elif self.path == "/api/auth/team":
+            self._team_members()
         elif self.path == "/api/auth/me":
             tenant = self._tenant()
             if tenant is None:
@@ -858,7 +906,11 @@ class Handler(BaseHTTPRequestHandler):
             elif not tenant:
                 self._json(200, {"ok": True, "user": {"id": LOCAL_TENANT, "name": "local"}})
             elif known := ACCOUNTS.by_id.get(tenant):
-                self._json(200, {"ok": True, "user": {"id": tenant, "name": known[0]}})
+                out = {"ok": True, "user": {"id": tenant, "name": known[0]}}
+                member = viewed_member(_cookie_value(self.headers.get("Cookie"), VIEW_COOKIE_NAME), tenant, ACCOUNTS.by_id)
+                if member:
+                    out["viewing"] = {"id": member[0], "name": member[1]}
+                self._json(200, out)
             else:  # 账号恰好在这一瞬间被删：按没登录处理
                 self._json(401, {"ok": False, "error": "not_logged_in"})
         else:
@@ -869,7 +921,10 @@ class Handler(BaseHTTPRequestHandler):
             self._login()
         elif self.path == "/api/auth/logout":
             # 过期 cookie 覆盖掉现有的
-            self._status_only(204, self._set_cookie("", 0))
+            self._status_only(204, {"Set-Cookie": [self._set_cookie("", 0)["Set-Cookie"],
+                                                   self._set_cookie("", 0, VIEW_COOKIE_NAME)["Set-Cookie"]]})
+        elif self.path == "/api/auth/team/view":
+            self._team_view()
         elif self.path in ("/api/auth/tokens", "/api/auth/tokens/revoke"):
             self._tokens(revoke=self.path.endswith("/revoke"))
         else:
@@ -967,6 +1022,46 @@ class Handler(BaseHTTPRequestHandler):
             self._json(503, {"ok": False, "error": "tokens_unavailable"})
             return
         self._json(201, {"token": token, "tenant": tenant or LOCAL_TENANT, **meta})
+
+    def _team_admin_tenant(self, by_id: dict) -> str | None:
+        """会话 cookie 对应的管理员租户；已回过 401 / 403 时返回 None。只认会话 cookie，不认 Bearer。"""
+        tenant = token_tenant(_cookie_value(self.headers.get("Cookie")), by_id=by_id)
+        if tenant is None:
+            self._json(401, {"ok": False, "error": "not_logged_in"})
+        elif not is_team_admin(tenant, by_id):
+            self._json(403, {"ok": False, "error": "not_team_admin"})
+        else:
+            return tenant
+        return None
+
+    def _team_members(self) -> None:
+        """GET /api/auth/team（v1.6）：管理员看到除自己以外的全部账号，和正在看的是谁。"""
+        by_id = ACCOUNTS.by_id
+        admin = self._team_admin_tenant(by_id)
+        if admin is None:
+            return
+        members = sorted(({"id": i, "name": n} for i, (n, _) in by_id.items() if i != admin), key=lambda m: m["name"])
+        member = viewed_member(_cookie_value(self.headers.get("Cookie"), VIEW_COOKIE_NAME), admin, by_id)
+        self._json(200, {"ok": True, "members": members,
+                         "viewing": {"id": member[0], "name": member[1]} if member else None})
+
+    def _team_view(self) -> None:
+        """POST /api/auth/team/view（v1.6）：{"user": "<账号 id>"} 开始看，{} / {"user": null} 不看了。"""
+        body = self._read_json(require_type=True)
+        if body is None:
+            return
+        by_id = ACCOUNTS.by_id
+        admin = self._team_admin_tenant(by_id)
+        if admin is None:
+            return
+        target = body.get("user")
+        if target is None:
+            self._status_only(204, self._set_cookie("", 0, VIEW_COOKIE_NAME))
+        elif not isinstance(target, str) or target == admin or target not in by_id:
+            self._json(404, {"ok": False, "error": "no_such_member"})
+        else:
+            value = issue_view_cookie_value(admin, target, by_id[admin][1])
+            self._status_only(204, self._set_cookie(value, VIEW_TTL, VIEW_COOKIE_NAME))
 
     def _list_tokens(self) -> None:
         """GET /api/auth/tokens（v1.4）：自己名下的 hct2 令牌。只认会话 cookie；回的是 id、备注、范围、

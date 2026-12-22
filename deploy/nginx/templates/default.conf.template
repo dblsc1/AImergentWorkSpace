@@ -229,6 +229,15 @@ server {
         index index.html;
         try_files $uri $uri/ ${HONEYCOMB_BASE_PATH}hive/index.html;
     }
+    # 「团队」页（auth.gate v1.6）：管理员切到某个成员、只读地看他的蜂巢。过门，但不注入顶栏——页面自带一条顶栏，
+    # 下面用 iframe 装 ../hive/（同源，本网关没有发 X-Frame-Options / frame-ancestors，所以可以被同源页面装进去）。
+    location ${HONEYCOMB_BASE_PATH}team/ {
+        include /etc/nginx/honeycomb/gate.inc;
+        alias /usr/share/nginx/html/team/;
+        index index.html;
+        try_files $uri $uri/ ${HONEYCOMB_BASE_PATH}team/index.html;
+        add_header Cache-Control "no-cache";
+    }
     location ${HONEYCOMB_BASE_PATH}ring/ {
         include /etc/nginx/honeycomb/gate.inc;
         include /etc/nginx/honeycomb/inject.inc;

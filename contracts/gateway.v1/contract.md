@@ -266,6 +266,14 @@ auth.gate v1.4 让设备令牌带范围（`report` / `read` / `write`），并�
 - 开关：`.env` 里 `HONEYCOMB_SAME_HOST_TRUSTED`，缺省 `true`；设 `false` 时一律置空。网关前面还有一层同机反代时，所有请求都像本机发来的：这种部署请设 `false`。
 - 同样请设 `false` 的还有：Docker Desktop、rootless Docker，以及发布了 IPv6 端口而没有 ip6tables 的主机（经 docker-proxy 进来的请求对端就是网关地址）。
 
+## 十一、「团队」页路由（2026-12-22 追加，v0.6，纯追加）
+
+- 新增页面路由 `${HONEYCOMB_BASE_PATH}team/`：过门（`gate.inc`），不注入顶栏（页面自带顶栏，下面用同源 `iframe` 装 `../hive/`）。静态目录是 `contracts/auth.gate.v1/stub/team/`，网关镜像里在 `/usr/share/nginx/html/team/`，源码版以只读卷挂进去。
+- 网关不发 `X-Frame-Options` / `frame-ancestors`，同源页面可以装 `hive/`；这一条保持，别加成 `DENY`。
+- 页面用到认证服务的 `GET api/auth/team`、`POST api/auth/team/view`（`auth.gate.v1` v1.6）；两个端点在 `api/auth/` 下，照旧不设门、自己鉴权。
+- 目前只有手写组装（`deploy/`）与发布版网关镜像带这条路由；`install.sh add` 生成的组装还没有。
+- 新增环境变量 `AUTH_TEAM_ADMINS`（传给认证服务，缺省空 = 页面只显示「这个账号不是团队管理员」）。网关自己不读它。
+
 ## 实现说明（不改接口）
 
 - **2026-09-30 · 上游运行期解析**（0.2.x 修复）：以前 `proxy_pass` 写死主机名，nginx 只在启动时解析一次；

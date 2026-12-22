@@ -1,6 +1,8 @@
 # auth.gate.v1 —— 一道登录门（开放契约）
 
-> **契约 id**：`auth.gate.v1`。**当前版本 v1.5**（2026-12-22，纯追加，见文末变更记录）。
+> **契约 id**：`auth.gate.v1`。**当前版本 v1.6**（2026-12-22，纯追加，见文末变更记录）。
+>
+> **v1.6**：团队管理员（`AUTH_TEAM_ADMINS` 里的账号）可以切换到某个成员，**只读**地看那个成员的数据。见「团队：管理员只读看成员的数据」节。没设这个变量时一切不变。
 >
 > **v1.5**：上报面多一个端点 `POST <前缀>api/core/agents/{runId}/usage`（`contracts/agent.lane.v1`「用量」）。`report` 范围与匿名上报可以调它；别的一切不变。
 >
@@ -347,6 +349,62 @@ hct2.<签发时间戳>.<到期时间戳>.<纪元>.<范围>.<令牌 id>.<租户>.
 代码：`verify_access`、`_verify`、`scope_allows`、`_report_uri`、`REPORT_RE`、`device_identity`、
 `issue_device_token`、`revoke_token`、`revoke_identity`、`list_tokens`、`_list_tokens`。
 
+## 团队：管理员只读看成员的数据（v1.6，可选）
+
+一台服务器上放着所有账号，一个账号一份数据（一个租户）。环境变量 `AUTH_TEAM_ADMINS` 里列出的账号是团队管理员；管理员打开 `<前缀>team/` 页，看到别的账号，点一个，就在只读状态下看到那个成员的蜂巢。不做跨账号汇总，不复制任何数据。局域网用的简单版。
+
+### 配置（规范性）
+
+`AUTH_TEAM_ADMINS`：逗号分隔的账号名，两端空白去掉，不分大小写。空或没设 = 这一节的一切都不存在，其余行为与 v1.5 完全一样。启动时读一次。共享口令身份永远不是管理员。
+
+### `GET /api/auth/team`
+
+| | |
+|---|---|
+| 鉴权 | **只认会话 cookie**，不认 Bearer |
+| `200` | `{"ok": true, "members": [{"id", "name"}], "viewing": {"id", "name"} 或 null}`。`members` 是除调用者以外的全部账号，按名字排序；`viewing` 是此刻正在看的成员 |
+| `401` | `{"ok": false, "error": "not_logged_in"}` |
+| `403` | `{"ok": false, "error": "not_team_admin"}`——登录了但不是管理员（含没开这个功能、共享口令身份） |
+
+### `POST /api/auth/team/view`
+
+| | |
+|---|---|
+| 鉴权 / 请求 | 同 `POST /api/auth/tokens`：只认会话 cookie，须 `Content-Type: application/json`，体上限与 `400` / `413` / `415` 同上 |
+| 请求体 | `{"user": "<账号 id>"}` 开始看；`{}` 或 `{"user": null}` 不看了 |
+| `204` | 响应带 `Set-Cookie`：开始看时是看成员 cookie，不看时是立即过期的同名 cookie。无 body |
+| `404` | `{"ok": false, "error": "no_such_member"}`——账号 id 不存在，或就是调用者自己 |
+| `401` / `403` | 同上 |
+
+### 看成员 cookie（规范性）
+
+名字是会话 cookie 的名字加 `_view`；`HttpOnly`、`SameSite`、`Secure`、`Path` 与会话 cookie 完全一致；有效期 8 小时。值带签名（与会话同一把密钥），签名覆盖：管理员的租户、管理员的会话盐、成员的租户、到期时刻。所以管理员改密码、账号被删，这个 cookie 随之作废。`POST /api/auth/logout` 同时清掉它。
+
+### verify 的行为（规范性）
+
+只改 cookie 那一支；Bearer 与匿名两支一字不变。会话 cookie 解出租户 T 之后，**同时满足** T 是团队管理员、请求带着有效的看成员 cookie、它指向一个存在且不是 T 的账号 M，这个请求就按「以 M 的身份只读」处理：
+
+| 请求的 `X-Original-URI` | 结果 |
+|---|---|
+| 落在 `<前缀>api/core/` 或 `api/mcp/` 下 | 只有 `read` 范围放行表（「权限范围与匿名上报」节）允许的「方法 + 路径」放行：`204`，带 `X-Nexus-Tenant: M` 与 `X-Nexus-Scope: read`；其余 `403` |
+| 别的（页面、静态文件） | `204`，带 `X-Nexus-Tenant: M` 与 `X-Nexus-Scope: read` |
+
+`<前缀>api/auth/` 不经过 verify，所以看着别人的时候团队接口照常可用，管理员随时能切回自己。
+
+`GET /api/auth/me` 在看着成员时多回 `"viewing": {"id", "name"}`；`user` 仍是管理员本人。
+
+### 失败方向
+
+任何一处存疑——签名不对、过期、成员已删、调用者已不是管理员、cookie 格式不对——都当没有这个 cookie，行为与没开这个功能时完全一样（管理员看到的是自己的数据）。
+
+### 三条不变量照旧成立
+
+1. **不返 body**：verify 多回的只是已有的两个头。
+2. **无 IO**：成员与管理员都从内存里的账号视图查，签名一次 HMAC；没有新增文件访问。
+3. **任何异常 `401`**：新增逻辑在 `verify_access` 同一层宽 `except` 之内；放行表判定出的 `403` 是结果，不是异常。
+
+代码：`TEAM_ADMINS`、`is_team_admin`、`issue_view_cookie_value`、`viewed_member`、`_team_members`、`_team_view`、`_verify`（cookie 一支）。
+
 ## 消费方怎么接
 
 用 `contracts/gateway.v1`：`include /etc/nginx/honeycomb/gate.inc;` 一行即受门保护并
@@ -566,6 +624,7 @@ docker compose exec auth python /app/auth_stub.py revoke-token 0000000000000000 
 | `AUTH_BASE_PATH` | ❌ | `/` | 站点前缀，cookie 的 `Path` 跟着它（compose 里 = `HONEYCOMB_BASE_PATH`）；设备令牌只认 `<它>api/core/`（v1.3 起加 `<它>api/mcp/`）。格式不对拒绝启动 |
 | `AUTH_TOKENS_FILE` | ❌ | 账号文件同目录的 `tokens.json`（compose 里 = `/data/tokens.json`，同一个数据卷；只开共享口令时也在） | 设备令牌的纪元文件（v1.2）。它与 `AUTH_USERS_FILE` 都没设 = 不发令牌 |
 | `AUTH_TOKEN_DAYS` | ❌ | `365` | 设备令牌有效期天数（v1.2） |
+| `AUTH_TEAM_ADMINS` | ❌ | 空（功能关） | （v1.6）逗号分隔的账号名，这些账号是团队管理员，能在 `<前缀>team/` 页只读地看别的账号的数据。见「团队」节 |
 | `AUTH_ANONYMOUS_REPORT` | ❌ | `true` | （v1.4）单人模式下不带凭据的请求能不能上报代理运行。**开着 = 能连到端口的人都能往泳道里加记录（读不到任何东西）**；端口对外开放时设 `false`。有账号时它不起作用（匿名一律 `401`） |
 
 **限次**：同一对端 15 分钟内错 10 次，之后 `429` 直到窗口滑过去。只数失败。
@@ -580,6 +639,7 @@ docker compose exec auth python /app/auth_stub.py revoke-token 0000000000000000 
 | 2026-09-17 | v1 首版。契约文本从 `stub/auth_stub.py` 的实际行为反推得出 |
 | 2026-09-23 | 站点前缀（`contracts/gateway.v1` 第七节）：cookie `Path` 从固定 `/` 改为站点前缀（缺省仍是 `/`，未挂子路径的部署零变化）；占位实现加 `AUTH_BASE_PATH`；自带登录页从自己的地址推前缀，`next` 只接受前缀内地址 |
 | 2026-09-23 | **v1.1（纯追加）**：verify 的 `204` 可带 `X-Nexus-Tenant`，可回 `403`（登录了但没有可用租户）；新增 `GET /api/auth/me`，冻结最小形状 `{ok, user:{id, name}}`，`user.id` 等于 verify 的租户；login 请求体可带 `username`；login 可回 `429`；health 可带 `accounts` / `sharedPassword`；换实现清单加多用户与限次两条；安全约定加「只存哈希」「限次按网关看到的对端算」。占位实现加账号+密码（scrypt、账号文件、命令行管理、改密码/删账号作废会话），共享口令模式行为不变。引用改为按函数名，不再按行号 |
+| 2026-12-22 | **v1.6（纯追加，契约先行）**：团队。新增 `GET /api/auth/team`、`POST /api/auth/team/view`（只认会话 cookie）、看成员 cookie；`AUTH_TEAM_ADMINS` 里的账号带着有效的看成员 cookie 时，verify 回成员的租户与 `X-Nexus-Scope: read`，接口只放 `read` 范围放行表允许的，页面照常；`me` 在看着成员时多回 `viewing`。没设变量 = 与 v1.5 完全一样；任何存疑当没有这个 cookie。占位实现：`viewed_member`、`_team_view` |
 | 2026-12-22 | **v1.5（纯追加，契约先行）**：上报面加 `POST <前缀>api/core/agents/{runId}/usage`（代理运行的 token 用量，`contracts/agent.lane.v1`「用量」），`report` 范围与匿名上报可调。只多放行一个「方法 + 路径」，缺省拒绝、原样字节全匹配的规则不变；v1.4 的实现不认它只是少一个能力，失败方向是拒绝（`403`）。占位实现：`REPORT_RE` |
 | 2026-10-09 | **v1.4（纯追加，契约先行）**：权限范围与匿名上报（仓主 2026-10-09）。① 新令牌格式 `hct2`，签名覆盖身份 + 范围 + 令牌 id + 到期；范围 `report` ⊂ `read` ⊂ `write`，`hct1` 照常可用 = `write`；② verify 读网关转来的 `X-Original-Method`，对 `report` / `read` / 匿名按放行表缺省拒绝，范围不够回 `403`，`204` 多回 `X-Nexus-Scope` / `X-Nexus-Anonymous`；③ 什么凭据都不带的请求在单人模式下只放行上报面（`AUTH_ANONYMOUS_REPORT`，缺省开），出示了坏凭据仍是 `401`；④ `POST /api/auth/tokens` 收 `name` / `scope`、多回 `id` 等字段、可回 `409`；`POST /api/auth/tokens/revoke` 收 `tokenId`（单个吊销，可回 `404`）；新增 `GET /api/auth/tokens`；命令行 `token --scope --name`、`tokens`、`revoke-token`；⑤ health 可带 `anonymousReport`；⑥ 令牌文件多一个键 `tokens`（令牌记录 = 白名单，有界）。**2026-10-09 评审修订（仍是 v1.4）**：单个吊销 = 删记录、不留墓碑（吊销腾出名额，列表与 `201` 不再有 `revoked`，重复吊销回 `404`）；全部身份合计 1000 条的总上限；出示了空的会话 cookie / 空的 `Authorization` = `401`，不再当匿名；verify 路径不记请求日志；网关不设门的 location 也要置空三个 `X-Nexus-*` 头；补「部署要求」一节。三条不变量不变（不变量 1 的措辞补上新的两个头）。消费方（网关）须转 `X-Original-Method` 并覆盖转发两个新头——`gateway.v1` 第九节 |
 | 2026-09-28 | **v1.3（纯追加，契约先行）**：设备令牌认的路径从 `<前缀>api/core/` 扩到再加 `<前缀>api/mcp/`（`contracts/mcp.tools.v1` 的对外入口）。只多开一个只读接口前缀，页面、`api/auth/`、`api/agent/` 照旧 `401`；v1.2 的实现不认它只是少一个能力，失败方向是拒绝。三条不变量不变。占位实现随 v0.3 AI 桥实现 PR 跟上（`_api_uri` 认两个前缀，测试 `test_bearer_opens_mcp_but_not_agent`） |
