@@ -53,7 +53,8 @@ class Stub:
         r = c.getresponse()
         data = r.read()
         c.close()
-        return r.status, dict(r.getheaders()), data
+        # 同名响应头取第一条：开了团队功能时登录 / 登出回两条 Set-Cookie，会话那条在前
+        return r.status, {k: v for k, v in reversed(r.getheaders())}, data
 
     def login(self, **body):
         status, h, _ = self.req("POST", "/api/auth/login", body)
@@ -1684,6 +1685,11 @@ def test_viewing_verify_is_member_tenant_read_only(team, users):
     # <前缀>api/ 下别的接口不开（那些后端不认范围头）；借 %2e%2e 绕出接口区的也按接口拒绝
     assert _verify(team, both, "GET", "/api/agent/chat")[0] == 403
     assert _verify(team, both, "GET", "/api/core/%2e%2e/hive/")[0] == 403
+    # 网关会改写的写法一律不放：门看到的是原样地址，//api/agent/x 在网关眼里就是 /api/agent/x
+    for rewritten in ("//api/agent/chat", "/./api/agent/chat", "/hive/../api/agent/chat", "/%2e/api/agent/chat",
+                      "/hive//index.html", "/hive/%5c..%5capi/agent/chat", "api/agent/chat"):
+        assert _verify(team, both, "GET", rewritten)[0] == 403, rewritten
+    assert _verify(team, both, "GET", "/hive/hex-stage-page.js?v=1")[0] == 204
     # 团队接口不经过 verify，看着别人时照常可用；me 多一个 viewing，user 仍是管理员
     status, _, body = team.req("GET", "/api/auth/me", cookie=both)
     assert json.loads(body) == {"ok": True, "user": {"id": ids["alice"], "name": "alice"},
@@ -1741,6 +1747,20 @@ def test_logout_clears_both_cookies(team, users):
     assert r.status == 204 and len(lines) == 2
     assert {line.split("=", 1)[0] for line in lines} == {"cockpit_session", VIEW_NAME}
     assert all("Max-Age=0" in line for line in lines)
+
+
+def test_login_clears_a_leftover_view_cookie(team, users):
+    """上一次看成员留下的 cookie 还没过期：重新登录要把它清掉，不然管理员不知不觉看着别人的数据。"""
+    c = http.client.HTTPConnection("127.0.0.1", team.port, timeout=5)
+    c.request("POST", "/api/auth/login", body=json.dumps({"username": "alice", "password": PW}),
+              headers={"Content-Type": "application/json"})
+    resp = c.getresponse()
+    resp.read()
+    cookies = resp.headers.get_all("Set-Cookie")
+    c.close()
+    assert resp.status == 204 and len(cookies) == 2
+    cleared = [x for x in cookies if x.startswith(VIEW_NAME + "=")]
+    assert len(cleared) == 1 and cleared[0].startswith(VIEW_NAME + "=;") and "Max-Age=0" in cleared[0]
 
 
 def test_team_feature_off_by_default(stub, users):

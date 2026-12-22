@@ -580,6 +580,18 @@ def is_team_admin(tenant: str, by_id: dict) -> bool:
     return known is not None and known[0] in TEAM_ADMINS
 
 
+def _page_path(uri: str | None) -> bool:
+    """看成员时，接口区以外的地址算不算页面：<前缀>api/ 下的别处（api/agent/ 等，那些后端不认范围头）不算。
+
+    门看到的是客户端发来的原样地址，nginx 却是拿合并了 ``//``、解掉 ``.`` / ``..`` 之后的路径去配 location：
+    ``//api/agent/x`` 在这里不以 ``<前缀>api/`` 开头，在 nginx 眼里就是 ``/api/agent/x``。所以凡是 nginx 会改写的
+    写法（``//``、``.`` / ``..`` 段、反斜杠）一律不算页面——剩下的地址两边看到的是同一个，前缀判断才作数。"""
+    path = unquote((uri or "").split("?", 1)[0].split("#", 1)[0])
+    if not path.startswith("/") or "//" in path or "\\" in path or any(seg in (".", "..") for seg in path.split("/")):
+        return False
+    return not path.startswith(f"{BASE_PATH}api/")
+
+
 def issue_view_cookie_value(admin: str, member: str, sess: str, now: int | None = None) -> str:
     payload = f"{int(time.time() if now is None else now) + VIEW_TTL}~{admin}~{member}"
     return f"{payload}~{_sign('view|' + payload, sess)}"
@@ -764,8 +776,7 @@ def _verify(headers) -> tuple[int, dict]:
         member = viewed_member(_cookie_value(headers.get("Cookie"), VIEW_COOKIE_NAME), tenant, by_id)
         if member is not None:  # v1.6：管理员在只读地看这个成员——只放 GET / HEAD，接口只放 read 能读的那两处
             area = _api_area(uri)
-            readable = (scope_allows("read", method, uri, area) if area is not None
-                        else not unquote((uri or "").split("?", 1)[0]).startswith(f"{BASE_PATH}api/"))  # api/agent/ 等别的接口不开
+            readable = scope_allows("read", method, uri, area) if area is not None else _page_path(uri)
             if method not in ("GET", "HEAD") or not readable:
                 return 403, {}
             return 204, {"X-Nexus-Tenant": member[0], "X-Nexus-Scope": "read"}
@@ -878,6 +889,14 @@ class Handler(BaseHTTPRequestHandler):
             bits.append("Secure")
         return {"Set-Cookie": "; ".join(bits)}
 
+    def _session_cookies(self, token: str, ttl: int) -> dict:
+        """登录 / 登出回的 Set-Cookie：会话 cookie；开了团队功能时再加一条清掉看成员 cookie 的（v1.6）。
+        没开团队功能时与 v1.5 逐字节相同（只有一条）。"""
+        session = self._set_cookie(token, ttl)
+        if not TEAM_ADMINS:
+            return session
+        return {"Set-Cookie": [session["Set-Cookie"], self._set_cookie("", 0, VIEW_COOKIE_NAME)["Set-Cookie"]]}
+
     def _tenant(self) -> str | None:
         return token_tenant(_cookie_value(self.headers.get("Cookie")))
 
@@ -923,8 +942,7 @@ class Handler(BaseHTTPRequestHandler):
             self._login()
         elif self.path == "/api/auth/logout":
             # 过期 cookie 覆盖掉现有的
-            self._status_only(204, {"Set-Cookie": [self._set_cookie("", 0)["Set-Cookie"],
-                                                   self._set_cookie("", 0, VIEW_COOKIE_NAME)["Set-Cookie"]]})
+            self._status_only(204, self._session_cookies("", 0))
         elif self.path == "/api/auth/team/view":
             self._team_view()
         elif self.path in ("/api/auth/tokens", "/api/auth/tokens/revoke"):
@@ -1104,7 +1122,8 @@ class Handler(BaseHTTPRequestHandler):
             LIMITER.fail(ip)
             self._status_only(401)
             return
-        self._status_only(204, self._set_cookie(issue_token(*ok), SESSION_TTL))
+        # v1.6：登录同时清掉看成员 cookie——上一次留下的还没过期时，重新登录的管理员不该不知不觉看着别人的数据
+        self._status_only(204, self._session_cookies(issue_token(*ok), SESSION_TTL))
 
     def log_message(self, fmt: str, *args) -> None:
         # 只记方法与状态码，**不记 cookie、不记 body** ——

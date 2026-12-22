@@ -378,7 +378,7 @@ hct2.<签发时间戳>.<到期时间戳>.<纪元>.<范围>.<令牌 id>.<租户>.
 
 ### 看成员 cookie（规范性）
 
-名字是会话 cookie 的名字加 `_view`；`HttpOnly`、`SameSite`、`Secure`、`Path` 与会话 cookie 完全一致；有效期 8 小时。值带签名（与会话同一把密钥），签名覆盖：管理员的租户、管理员的会话盐、成员的租户、到期时刻。所以管理员改密码、账号被删，这个 cookie 随之作废。`POST /api/auth/logout` 同时清掉它。
+名字是会话 cookie 的名字加 `_view`；`HttpOnly`、`SameSite`、`Secure`、`Path` 与会话 cookie 完全一致；有效期 8 小时。`POST /api/auth/login` 成功时同时清掉它（响应多一条立即过期的同名 `Set-Cookie`）：上一次留下的还没过期时，重新登录的管理员不该不知不觉看着别人的数据。没设 `AUTH_TEAM_ADMINS` 时登录、登出的响应与 v1.5 逐字节相同（只有会话那一条 `Set-Cookie`）。值带签名（与会话同一把密钥），签名覆盖：管理员的租户、管理员的会话盐、成员的租户、到期时刻。所以管理员改密码、账号被删，这个 cookie 随之作废。`POST /api/auth/logout` 同时清掉它。
 
 ### verify 的行为（规范性）
 
@@ -389,6 +389,7 @@ hct2.<签发时间戳>.<到期时间戳>.<纪元>.<范围>.<令牌 id>.<租户>.
 | 方法不是 `GET` / `HEAD`（含网关没转 `X-Original-Method`） | `403`。上报面的几个 `POST` 也在内：管理员不往成员的泳道里加记录 |
 | `GET` / `HEAD`，落在 `<前缀>api/core/` 或 `api/mcp/` 下 | `read` 范围放行表（「权限范围与匿名上报」节）允许的放行：`204`，带 `X-Nexus-Tenant: M` 与 `X-Nexus-Scope: read`；其余 `403` |
 | `GET` / `HEAD`，落在 `<前缀>api/` 下的别处（如 `api/agent/`） | `403`：那些后端不认范围头，放进去就可能以成员的身份写 |
+| `GET` / `HEAD`，地址里有网关会改写的写法（`//`、`.` / `..` 段、反斜杠；先解一遍 `%XX` 再看） | `403`：门看到的是原样地址，网关是拿改写之后的路径去配路由，`//api/agent/x` 在网关眼里就是 `/api/agent/x`。这类写法一律不放，上一行的前缀判断才作数 |
 | `GET` / `HEAD`，别的（页面、静态文件） | `204`，带 `X-Nexus-Tenant: M` 与 `X-Nexus-Scope: read` |
 
 `<前缀>api/auth/` 不经过 verify，所以看着别人的时候团队接口照常可用，管理员随时能切回自己。
