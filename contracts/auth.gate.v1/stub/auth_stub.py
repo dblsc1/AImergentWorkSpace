@@ -3,7 +3,7 @@
 
 这是什么
   开源版 HoneyComb 需要一道登录门，但不该捆绑任何真实账号系统。
-  本文件用标准库实现 `auth.gate.v1`（v1.10）契约的端点，零第三方依赖、零数据库。
+  本文件用标准库实现 `auth.gate.v1`（v1.11）契约的端点，零第三方依赖、零数据库。
   契约原文：<总入口>/contracts/auth.gate.v1/contract.md
 
 两种登录，可以同时开
@@ -761,13 +761,25 @@ MEMBER_SETTINGS_WRITES = frozenset({
 })
 
 
-def _member_settings_write(method: str | None, uri: str | None) -> bool:
-    """是不是 MEMBER_SETTINGS_WRITES 里的一处。路径按原样字节全匹配、不解 %XX：编码过的、
+#: v1.11：只在**管理端口**上、管理员看着成员时另放行的三处写入——只能由管理员做的事（后端凭网关的 X-Nexus-Port 再把一道关）。
+ADMIN_PORT_MEMBER_WRITES = frozenset({
+    ("PUT", "api/core/agents/private-folders/allowed"),     # 这个成员能不能有私人文件夹
+    ("POST", "api/core/agents/private-folders/decision"),   # 批准 / 拒绝一个私人文件夹
+    ("POST", "api/core/restore"),                           # 导入数据（快照恢复）
+})
+
+
+def _listed_write(method: str | None, uri: str | None, listed: frozenset) -> bool:
+    """是不是 listed 里的一处。路径按原样字节全匹配、不解 %XX：编码过的、
     多一个斜杠或一段的都对不上，所以网关改写之后也只会是这同一个路径。方法缺了不算。"""
     if not method or not uri:
         return False
     path = uri.split("?", 1)[0]
-    return path.startswith(BASE_PATH) and (method, path[len(BASE_PATH):]) in MEMBER_SETTINGS_WRITES
+    return path.startswith(BASE_PATH) and (method, path[len(BASE_PATH):]) in listed
+
+
+def _member_settings_write(method: str | None, uri: str | None) -> bool:
+    return _listed_write(method, uri, MEMBER_SETTINGS_WRITES)
 
 
 def scope_allows(scope: str, method: str | None, uri: str | None, area: str) -> bool:
@@ -844,10 +856,11 @@ def _admin_page(uri: str | None) -> bool:
     return path == f"{BASE_PATH}admin" or path.startswith(f"{BASE_PATH}admin/")
 
 
-def _member_view_answer(member: tuple[str, str], method: str | None, uri: str | None) -> tuple[int, dict]:
-    """v1.6 / v1.7：管理员在看这个成员时，这个请求怎么答。"""
-    if _member_settings_write(method, uri):  # v1.7：替成员改设置的三处，按人的会话放行（不带范围头）
-        return 204, {"X-Nexus-Tenant": member[0]}
+def _member_view_answer(member: tuple[str, str], method: str | None, uri: str | None,
+                        admin_port: bool = False) -> tuple[int, dict]:
+    """v1.6 / v1.7：管理员在看这个成员时，这个请求怎么答。admin_port：这个请求在管理端口上（v1.11 多放三处）。"""
+    if _member_settings_write(method, uri) or (admin_port and _listed_write(method, uri, ADMIN_PORT_MEMBER_WRITES)):
+        return 204, {"X-Nexus-Tenant": member[0]}  # 按人的会话放行（不带范围头）
     area = _api_area(uri)
     readable = scope_allows("read", method, uri, area) if area is not None else _page_path(uri)
     if method not in ("GET", "HEAD") or not readable:
@@ -866,7 +879,7 @@ def _verify_admin_port(headers, method: str | None, uri: str | None) -> tuple[in
         return 401, {}
     member = viewed_member(_cookie_value(headers.get("Cookie"), ADMIN_VIEW_COOKIE_NAME), tenant, by_id)
     if member is not None:
-        return _member_view_answer(member, method, uri)
+        return _member_view_answer(member, method, uri, admin_port=True)
     if method in ("GET", "HEAD") and _admin_page(uri):
         return 204, {"X-Nexus-Tenant": tenant}
     return 403, {}
