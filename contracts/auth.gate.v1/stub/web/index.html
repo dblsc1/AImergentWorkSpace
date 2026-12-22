@@ -132,7 +132,8 @@
     line-height: 1.4;
   }
 
-  #error[hidden], #username-row[hidden] { display: none; }
+  #error[hidden], #username-row[hidden], #change-form[hidden], #login-form[hidden], #old-row[hidden] { display: none; }
+  #change-form label:not(:first-child) { margin-top: 14px; }
   #username-row { margin-bottom: 14px; }
 </style>
 </head>
@@ -160,8 +161,20 @@
       >
       <!-- type="submit" 天然支持回车键提交，不用额外写键盘事件监听 -->
       <button type="submit" id="submit">登录</button>
-      <div id="error" role="alert" hidden></div>
     </form>
+    <!-- v1.9：账号带「须改密码」标记时 login.js 换成这张表单（login.js 问 api/auth/me 决定） -->
+    <form id="change-form" novalidate hidden>
+      <div id="old-row" hidden>
+        <label for="old-password">当前密码</label>
+        <input type="password" id="old-password" autocomplete="current-password">
+      </div>
+      <label for="new-password">新密码</label>
+      <input type="password" id="new-password" autocomplete="new-password">
+      <label for="again-password">再输一遍</label>
+      <input type="password" id="again-password" autocomplete="new-password">
+      <button type="submit" id="change-submit">修改密码</button>
+    </form>
+    <div id="error" role="alert" hidden></div>
   </div>
   <script src="login.js"></script>
 </body>

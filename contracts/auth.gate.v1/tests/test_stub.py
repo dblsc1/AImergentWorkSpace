@@ -1,4 +1,4 @@
-"""auth.gate.v1.8 占位实现：真起进程、真发 HTTP，按契约逐条核对。"""
+"""auth.gate.v1.9 占位实现：真起进程、真发 HTTP，按契约逐条核对。"""
 
 from __future__ import annotations
 
@@ -1901,6 +1901,8 @@ def test_create_account_rules_and_login(team, users):
     assert status == 204
     status, _, body = team.req("GET", "/api/auth/me", cookie=cookie)
     assert json.loads(body)["user"] == made["user"]
+    assert team.req("POST", "/api/auth/password", {"old": "carol-pass-1", "new": "carol-pass-2"}, cookie=cookie)[0] == 204  # v1.9：先改密码
+    cookie = team.login(username="carol", password="carol-pass-2")[1]
     assert _verify(team, cookie)[1].get("X-Nexus-Tenant") == made["user"]["id"]  # 有自己的租户
     assert _err(_create(team, alice, "carol")) == (409, "name_taken")
     assert _err(_create(team, alice, "CAROL")) == (409, "name_taken")
@@ -2105,3 +2107,152 @@ def test_cli_disable_takes_effect_in_running_server(stub, users):
     time.sleep(2.6)
     assert _verify(stub, bob)[0] == 401
     assert stub.login(username="bob", password=PW)[0] == 401
+
+
+# ── 首次登录必须改密码（v1.9）────────────────────────────────────────
+
+PW_LOGIN_CARD = "carol-pass-1"
+
+
+def _carol(team):
+    """管理员建账号 carol；返回 (管理员 cookie, carol 的 cookie, carol 的 id)。"""
+    alice = _admin(team)
+    carol_id = json.loads(_create(team, alice, "carol", PW_LOGIN_CARD)[2])["user"]["id"]
+    return alice, team.login(username="carol", password=PW_LOGIN_CARD)[1], carol_id
+
+
+def test_created_account_must_change_password_first(team, users):
+    alice, carol, carol_id = _carol(team)
+    assert team.login(username="carol", password=PW_LOGIN_CARD)[0] == 204
+    status, _, body = team.req("GET", "/api/auth/me", cookie=carol)
+    assert status == 200 and json.loads(body) == {"ok": True, "user": {"id": carol_id, "name": "carol"}, "mustChangePassword": True}
+    assert _verify(team, carol)[0] == 401
+    for path in ("/api/auth/tokens", "/api/auth/tokens/revoke", "/api/auth/team/view", *ADMIN_ENDPOINTS):
+        assert _err(team.req("POST", path, {"scope": "read", "tokenId": "0" * 16}, cookie=carol)) == (403, "password_change_required"), path
+    for path in ("/api/auth/tokens", "/api/auth/team"):
+        assert _err(team.req("GET", path, cookie=carol)) == (403, "password_change_required"), path
+    # 同一个密码：422 same_password；弱密码照旧；旧密码错照旧
+    assert _err(team.req("POST", "/api/auth/password", {"old": PW_LOGIN_CARD, "new": PW_LOGIN_CARD}, cookie=carol)) == (422, "same_password")
+    assert _err(team.req("POST", "/api/auth/password", {"old": PW_LOGIN_CARD, "new": "short"}, cookie=carol)) == (422, "weak_password")
+    assert _err(team.req("POST", "/api/auth/password", {"old": "nope-nope-1", "new": "brand-new-pass"}, cookie=carol)) == (403, "wrong_password")
+    assert _verify(team, carol)[0] == 401
+    assert team.req("POST", "/api/auth/password", {"old": PW_LOGIN_CARD, "new": "brand-new-pass"}, cookie=carol)[0] == 204
+    assert MUST_KEY not in json.loads(Path(users["AUTH_USERS_FILE"]).read_text())["users"]["carol"]
+    assert team.login(username="carol", password=PW_LOGIN_CARD)[0] == 401
+    status, fresh = team.login(username="carol", password="brand-new-pass")
+    assert status == 204 and _verify(team, fresh)[0] == 204
+    assert team.req("POST", "/api/auth/tokens", {"scope": "read"}, cookie=fresh)[0] == 201
+    _, _, body = team.req("GET", "/api/auth/me", cookie=fresh)
+    assert MUST_KEY not in json.loads(body)
+
+
+MUST_KEY = "mustChangePassword"
+
+
+def test_logout_works_while_flagged(team, users):
+    _, carol, _ = _carol(team)
+    assert team.req("POST", "/api/auth/logout", cookie=carol)[0] == 204
+
+
+def test_same_password_is_refused_for_everyone(stub):
+    _, alice = stub.login(username="alice", password=PW)
+    assert _err(stub.req("POST", "/api/auth/password", {"old": PW, "new": PW}, cookie=alice)) == (422, "same_password")
+    assert _verify(stub, alice)[0] == 204
+
+
+def test_admin_reset_sets_flag_again_and_kills_device_tokens(team, users):
+    ids = _ids(users)
+    alice = _admin(team)
+    _, bob = team.login(username="bob", password=PW)
+    token = json.loads(team.req("POST", "/api/auth/tokens", {"scope": "read"}, cookie=bob)[2])["token"]
+    bearer = {"Authorization": f"Bearer {token}", "X-Original-URI": "/api/core/views/tree", "X-Original-Method": "GET"}
+    assert team.req("GET", "/api/auth/verify", headers=bearer)[0] == 204
+    assert team.req("POST", ACCOUNTS_URL + "/password", {"user": ids["bob"], "password": "reset-pass-1"}, cookie=alice)[0] == 204
+    assert team.req("GET", "/api/auth/verify", headers=bearer)[0] == 401
+    status, bob = team.login(username="bob", password="reset-pass-1")
+    assert status == 204 and _verify(team, bob)[0] == 401
+    assert json.loads(team.req("GET", "/api/auth/me", cookie=bob)[2])[MUST_KEY] is True
+
+
+def test_flag_kills_device_tokens_even_without_a_session_salt_change(team, users):
+    """命令行 passwd --must-change 也换盐，所以直接改文件里的标记来验「令牌 401」这一条。"""
+    _, bob = team.login(username="bob", password=PW)
+    token = json.loads(team.req("POST", "/api/auth/tokens", {"scope": "read"}, cookie=bob)[2])["token"]
+    bearer = {"Authorization": f"Bearer {token}", "X-Original-URI": "/api/core/views/tree", "X-Original-Method": "GET"}
+    path = Path(users["AUTH_USERS_FILE"])
+    data = json.loads(path.read_text())
+    data["users"]["bob"][MUST_KEY] = True
+    path.write_text(json.dumps(data))
+    time.sleep(2.6)
+    assert team.req("GET", "/api/auth/verify", headers=bearer)[0] == 401
+    assert _verify(team, bob)[0] == 401
+    del data["users"]["bob"][MUST_KEY]
+    path.write_text(json.dumps(data))
+    time.sleep(2.6)
+    assert team.req("GET", "/api/auth/verify", headers=bearer)[0] == 204
+
+
+def test_cli_must_change_options_and_users_listing(users):
+    assert _cli(users, "adduser", "dave", "--must-change").returncode == 0
+    assert _cli(users, "adduser", "erin", "--must-change", "--id", "u_erin").returncode == 0
+    rows = {l.split("\t")[0]: l.split("\t") for l in _cli(users, "users").stdout.splitlines()}
+    assert rows["dave"] == ["dave", rows["dave"][1], "", MUST_KEY] and rows["erin"][1] == "u_erin"
+    assert len(rows["alice"]) == 2
+    assert _cli(users, "disable", "dave").returncode == 0
+    assert {l.split("\t")[0]: l.split("\t") for l in _cli(users, "users").stdout.splitlines()}["dave"][2:] == ["disabled", MUST_KEY]
+    assert _cli(users, "passwd", "alice", "--must-change").returncode == 0
+    assert json.loads(Path(users["AUTH_USERS_FILE"]).read_text())["users"]["alice"][MUST_KEY] is True
+    assert _cli(users, "passwd", "alice").returncode == 0
+    assert MUST_KEY not in json.loads(Path(users["AUTH_USERS_FILE"]).read_text())["users"]["alice"]
+    assert _cli(users, "passwd", "dave").returncode == 0  # 不带选项 = 去掉
+    assert MUST_KEY not in json.loads(Path(users["AUTH_USERS_FILE"]).read_text())["users"]["dave"]
+
+
+def test_cli_with_only_the_option_prints_usage(users):
+    r = _cli(users, "--must-change")
+    assert r.returncode != 0 and "Traceback" not in r.stderr and "--must-change" in r.stderr
+
+
+def test_disable_and_enable_leave_the_flag_and_a_disabled_flagged_account_cannot_log_in(team, users):
+    alice, carol, carol_id = _carol(team)
+    assert team.req("POST", ACCOUNTS_URL + "/disable", {"user": carol_id}, cookie=alice)[0] == 204
+    assert team.login(username="carol", password=PW_LOGIN_CARD)[0] == 401
+    assert team.req("POST", ACCOUNTS_URL + "/enable", {"user": carol_id}, cookie=alice)[0] == 204
+    status, carol = team.login(username="carol", password=PW_LOGIN_CARD)
+    assert status == 204 and _verify(team, carol)[0] == 401
+    assert json.loads(team.req("GET", "/api/auth/me", cookie=carol)[2])[MUST_KEY] is True
+
+
+def test_flagged_admin_gets_403_everywhere_and_its_view_cookie_dies(team, users):
+    session, both, ids = _start_viewing(team, users)
+    assert _verify(team, both)[1].get("X-Nexus-Tenant") == ids["bob"]
+    # 命令行：重设管理员密码并置标记（盐换了，旧会话也死——重新登录拿一个有标记的会话）
+    assert _cli(users, "passwd", "alice", "--must-change").returncode == 0
+    time.sleep(2.6)
+    assert _verify(team, both)[0] == 401
+    _, alice = team.login(username="alice", password=PW)
+    assert _verify(team, alice)[0] == 401
+    for path in ADMIN_ENDPOINTS + ("/api/auth/team/view", "/api/auth/tokens"):
+        assert _err(team.req("POST", path, {"user": ids["bob"]}, cookie=alice)) == (403, "password_change_required"), path
+    assert _err(team.req("GET", "/api/auth/team", cookie=alice)) == (403, "password_change_required")
+    # 看成员 cookie 本身（用改密码前签发的）也不再被认
+    assert "viewing" not in json.loads(team.req("GET", "/api/auth/me", cookie=f"{alice}; {both.split('; ')[1]}")[2])
+
+
+def test_unflagged_me_and_verify_are_byte_identical_to_v18(team, users):
+    ids = _ids(users)
+    _, alice = team.login(username="alice", password=PW)
+    status, _, body = team.req("GET", "/api/auth/me", cookie=alice)
+    assert status == 200 and body == b'{"ok":true,"user":{"id":"%s","name":"alice"}}' % ids["alice"].encode()
+    assert _verify(team, alice)[0] == 204 and _verify(team, alice)[1].get("X-Nexus-Tenant") == ids["alice"]
+
+
+def test_flag_set_by_another_process_takes_effect_within_reload_every(stub, users):
+    _, bob = stub.login(username="bob", password=PW)
+    assert _verify(stub, bob)[0] == 204
+    data = json.loads(Path(users["AUTH_USERS_FILE"]).read_text())
+    data["users"]["bob"][MUST_KEY] = True
+    Path(users["AUTH_USERS_FILE"]).write_text(json.dumps(data))
+    time.sleep(2.6)
+    assert _verify(stub, bob)[0] == 401
+    assert json.loads(stub.req("GET", "/api/auth/me", cookie=bob)[2])[MUST_KEY] is True

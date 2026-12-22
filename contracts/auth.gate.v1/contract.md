@@ -1,6 +1,8 @@
 # auth.gate.v1 —— 一道登录门（开放契约）
 
-> **契约 id**：`auth.gate.v1`。**当前版本 v1.8**（2026-12-22，纯追加，见文末变更记录）。
+> **契约 id**：`auth.gate.v1`。**当前版本 v1.9**（2026-12-23，纯追加，见文末变更记录）。
+>
+> **v1.9**：管理员设的密码（网页建账号、重设，或命令行 `--must-change`）必须在第一次登录时由本人改掉，改之前这个账号什么都做不了。见「首次登录必须改密码」节。
 >
 > **v1.8**：团队管理员能在网页上建账号、停用 / 启用账号、重设成员的密码；每个人能自己改密码。见「团队：管理员管账号；自己改密码」节。
 >
@@ -479,6 +481,34 @@ verify 仍不做文件 IO：停用标记在后台线程读账号文件时进内�
 
 代码：`ACCOUNTS.disabled`、`_team_account_create`、`_team_account_toggle`、`_team_account_password`、`_own_password`、`_account_write`、`check_login`、`token_tenant`、`device_identity`。
 
+## 首次登录必须改密码（v1.9，可选）
+
+仓主 2026-12-23 定：「帐号密码就是令牌。管理员弄密码让员工第一次登录强制更改一次。」员工的安装器用账号 + 密码登录，自己换出设备令牌；密码是管理员定的，所以本人必须先换掉它。以下名字是**暂定**，仓主确认前可能改：账号标记与 `me` 字段 `mustChangePassword`、错误码 `password_change_required` / `same_password`、命令行选项 `--must-change`。
+
+### 标记（规范性）
+
+账号文件里账号的 `mustChangePassword: true` 就是「须改密码」。
+
+- 置上：`POST api/auth/team/accounts`（建账号）、`POST api/auth/team/accounts/password`（管理员重设）、命令行 `adduser <名字> --must-change`、`passwd <名字> --must-change`。
+- 去掉：`POST api/auth/password` 成功；命令行 `passwd <名字>`（不带选项）。
+- 命令行 `users`：现有的列位置不变；带标记的账号多一列 `mustChangePassword`（没停用时第三列留空）。
+
+### 有标记的账号（规范性）
+
+- `POST api/auth/login`：照旧 `204` + 会话 cookie（客户端要靠它改密码）。
+- `GET api/auth/me`：照旧，多一个 `"mustChangePassword": true`；没有标记时**没有这个键**，回答与 v1.8 逐字节相同。
+- `POST api/auth/password`：照 v1.8 工作；另加一条**对所有账号**都适用的规则：`new` 与 `old` 相同 → `422 {"ok": false, "error": "same_password"}`（在验过 `old` 之后、`weak_password` 之前）。
+- `POST api/auth/logout`：照旧。
+- `GET api/auth/verify`：它的会话 cookie → `401`（页面去登录页，接口被拒，与没登录一样）；它的设备令牌 → `401`（管理员重设后它们本来就因会话盐换了而作废；这一条覆盖命令行 `passwd --must-change` 与其它路径）。
+- `api/auth/` 下其余只认会话 cookie 的端点——`tokens`、`tokens/revoke`、`GET tokens`、`team`、`team/view`、全部 `team/accounts…`——一律 `403 {"ok": false, "error": "password_change_required"}`，在认出调用者之后、该端点任何别的检查之前（含 `not_team_admin`）。
+- 它（作为管理员）发出的看成员 cookie 失效，与停用的管理员一样。
+
+### 失败方向与不变量
+
+verify 仍不做文件 IO：标记与 `disabled` 一样在后台线程读账号文件时进内存视图，别的进程改的最多晚 `RELOAD_EVERY` 秒生效，本进程里改的立刻刷新；仍无 body、任何异常 `401`。没有标记的账号，所有响应与 v1.8 逐字节相同。日志与响应里任何地方都不出现密码。
+
+代码：`MUST_CHANGE_KEY`、`ERR_PASSWORD_CHANGE_REQUIRED`、`ERR_SAME_PASSWORD`、`CLI_MUST_CHANGE`、`ACCOUNTS.must_change`、`_password_change_required`、`_own_password`。登录页（`stub/web/login.js`）：登录成功后与页面加载时问 `me`，有标记就显示改密码表单。
+
 ## 消费方怎么接
 
 用 `contracts/gateway.v1`：`include /etc/nginx/honeycomb/gate.inc;` 一行即受门保护并
@@ -713,6 +743,7 @@ docker compose exec auth python /app/auth_stub.py revoke-token 0000000000000000 
 | 2026-09-17 | v1 首版。契约文本从 `stub/auth_stub.py` 的实际行为反推得出 |
 | 2026-09-23 | 站点前缀（`contracts/gateway.v1` 第七节）：cookie `Path` 从固定 `/` 改为站点前缀（缺省仍是 `/`，未挂子路径的部署零变化）；占位实现加 `AUTH_BASE_PATH`；自带登录页从自己的地址推前缀，`next` 只接受前缀内地址 |
 | 2026-09-23 | **v1.1（纯追加）**：verify 的 `204` 可带 `X-Nexus-Tenant`，可回 `403`（登录了但没有可用租户）；新增 `GET /api/auth/me`，冻结最小形状 `{ok, user:{id, name}}`，`user.id` 等于 verify 的租户；login 请求体可带 `username`；login 可回 `429`；health 可带 `accounts` / `sharedPassword`；换实现清单加多用户与限次两条；安全约定加「只存哈希」「限次按网关看到的对端算」。占位实现加账号+密码（scrypt、账号文件、命令行管理、改密码/删账号作废会话），共享口令模式行为不变。引用改为按函数名，不再按行号 |
+| 2026-12-23 | **v1.9（纯追加，契约先行）**：首次登录必须改密码（仓主 2026-12-23）。账号多一个 `mustChangePassword` 标记：网页建账号、管理员重设、命令行 `--must-change` 置上，自己改密码成功去掉；有标记时 login 照旧、`me` 多回 `mustChangePassword: true`、会话 cookie 与设备令牌过不了 verify（`401`）、`tokens` / `team` 各端点 `403 password_change_required`；`POST api/auth/password` 对所有账号新增 `422 same_password`；登录页多一个改密码表单。没有标记的账号响应与 v1.8 逐字节相同。三条不变量不变。见「首次登录必须改密码」节 |
 | 2026-12-22 | **v1.8（纯追加，契约先行）**：网页管账号（仓主 2026-12-22：「网页面板把基础功能都做上」）。新增 `POST api/auth/team/accounts`（建账号）、`.../disable`、`.../enable`、`.../password`（管理员重设成员密码），都只认会话 cookie、须 `application/json`，要求团队管理员；新增 `POST api/auth/password`（自己改密码，任何账号，错旧密码计入登录的失败限次）；账号多一个 `disabled` 标记，停用的账号不能登录、会话与设备令牌不再通过 verify，`GET api/auth/team` 的成员多 `disabled`；命令行 `users` 多一列、新增 `disable` / `enable`。没设 `AUTH_TEAM_ADMINS` 时只有 `api/auth/password` 是新的。三条不变量不变。见「团队：管理员管账号；自己改密码」节 |
 | 2026-12-22 | **v1.7（纯追加，契约先行）**：管理员改成员的设置（仓主 2026-12-22）。带着有效的看成员 cookie 时，verify 多放行三处写入——`PUT activity/settings`、`PUT` / `DELETE detector/settings`、`PUT detector/rules/ai-direct`——回成员的租户、不带范围头；路径原样字节全匹配，表外的写入照旧 `403`。令牌接口不在内。v1.6 的实现不认它只是少一个能力，失败方向是拒绝。三条不变量不变。见「团队：管理员改成员的设置」节 |
 | 2026-12-22 | **v1.6（纯追加，契约先行）**：团队。新增 `GET /api/auth/team`、`POST /api/auth/team/view`（只认会话 cookie）、看成员 cookie；`AUTH_TEAM_ADMINS` 里的账号带着有效的看成员 cookie 时，verify 回成员的租户与 `X-Nexus-Scope: read`，接口只放 `read` 范围放行表允许的，页面照常；`me` 在看着成员时多回 `viewing`。没设变量 = 与 v1.5 完全一样；任何存疑当没有这个 cookie。占位实现：`viewed_member`、`_team_view` |
