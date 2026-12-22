@@ -446,14 +446,17 @@ jobs:
         run: |
           sed -e 's/^NEXUS_TENANT_STRICT=.*/NEXUS_TENANT_STRICT=1/' .env.example > .env
           echo "AUTH_SECRET=$(openssl rand -hex 32)" >> .env
-      - name: 加账号
+          echo "AUTH_TEAM_ADMINS=alice" >> .env
+      - name: 加账号（alice 是管理员账号，bob、carol 是员工账号）
         run: |
-          for u in alice bob; do
+          for u in alice bob carol; do
             echo ci-accounts-pw | docker compose run --rm -T auth python /app/auth_stub.py adduser "$u"
           done
       - name: 起
         run: docker compose up -d --wait --wait-timeout 300
-      - name: 多账号
+      - name: 多账号（含管理端口与员工端口，auth.gate v1.10）
+        env:
+          HONEYCOMB_ADMIN_BASE: http://127.0.0.1:8831
         run: test/accounts.sh ci-accounts-pw
       - name: 设备令牌（auth.gate v1.2）
         run: test/tokens.sh ci-accounts-pw

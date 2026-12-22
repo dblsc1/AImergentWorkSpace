@@ -12,6 +12,8 @@
  *        都落在同一个 400，前端发的本来就是合法 JSON，走到这里通常是
  *        传输环节出了问题，不必也无法区分子原因
  *   413  请求体超过 4096 字节 / Content-Length 为负
+ *   403  （v1.10）口令对、但账号属于另一个端口：body 的 error 是 admin_account / employee_account，
+ *        port 是对方端口号或 null
  *   429  同一 IP 错太多次，限一段时间（v1.1）
  *   其它非 2xx，或 fetch 本身抛异常（断网等）—— 契约里没有这些分支，
  *        一律给兜底文案，不猜测原因、不把原始 Error 对象展示给用户
@@ -193,6 +195,20 @@
     });
   });
 
+  /** v1.10：登错端口的一行字。端口号必须是整数才拼地址，地址只当文本放进去（showError 用 textContent）。 */
+  function wrongPortLine(username, body) {
+    var admin = body.error === "admin_account";
+    if (!admin && body.error !== "employee_account") return "登录失败，请稍后重试。";
+    var line = admin ? username + " 是管理员账号，请到管理端口登录"
+      : username ? username + " 是员工账号，请到员工端口登录"
+        : "共享口令不能登录管理端口，请到员工端口登录";
+    var port = body.port;
+    if (typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535) {
+      line += "：" + window.location.protocol + "//" + window.location.hostname + ":" + port + BASE + (admin ? "admin/" : "");
+    }
+    return line;
+  }
+
   function submitLogin(username, password) {
     return fetch(BASE + "api/auth/login", {
       method: "POST",
@@ -222,6 +238,12 @@
         if (response.status === 413) {
           showError("输入内容过长，请检查后重试。");
           return;
+        }
+        if (response.status === 403) {
+          // v1.10：口令对、但账号属于另一个端口
+          return response.json().catch(function () { return {}; }).then(function (body) {
+            showError(wrongPortLine(username, body || {}));
+          });
         }
         // 契约四个状态码之外的任何响应：不猜测原因，只给兜底文案。
         showError("登录失败，请稍后重试。");

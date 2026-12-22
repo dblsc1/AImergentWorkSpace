@@ -538,7 +538,7 @@ verify 仍不做文件 IO：标记与 `disabled` 一样在后台线程读账号�
 | `admin` | 管理员账号 | `204`，cookie 是管理端口那个名字 |
 | `admin` | 员工账号、共享口令 | `403 {"ok": false, "error": "employee_account", "port": <员工端口号或 null>}`，不发 cookie |
 
-`port` 取自 `AUTH_ADMIN_BIND` / `AUTH_EMPLOYEE_BIND`（形如 `127.0.0.1:8831`，取最后一个冒号后面的数；没设或取不出就是 `null`）。这两个 `403` 不计入失败限次。登录页据此写「<名字> 是管理员账号，请到管理端口登录」/「<名字> 是员工账号，请到员工端口登录」，有端口号时带上地址。
+`port` 取自 `AUTH_ADMIN_BIND` / `AUTH_EMPLOYEE_BIND`（形如 `127.0.0.1:8831`，取最后一个冒号后面的数，只写端口的 `8831` 也认；没设或取不出就是 `null`）。这两个 `403` 不计入失败限次。登录页据此写「<名字> 是管理员账号，请到管理端口登录」/「<名字> 是员工账号，请到员工端口登录」，有端口号时带上地址。
 
 ### verify（规范性）
 
@@ -550,7 +550,7 @@ verify 仍不做文件 IO：标记与 `disabled` 一样在后台线程读账号�
 
 `admin`：
 
-- 只认管理端口的会话 cookie，且必须是管理员账号，否则 `401`。`Bearer` 一律 `401`，匿名上报一律 `401`：AI 上报与设备令牌不走管理端口。
+- 只认管理端口的会话 cookie，且必须是管理员账号，否则 `401`。`Bearer` 一律 `401`，匿名上报一律 `401`：AI 上报与设备令牌不走管理端口。带 `Authorization` 的请求在管理端口一律 `401`，哪怕同时带着管理端口的 cookie。
 - 带着有效的看成员 cookie：按 v1.6 / v1.7 以成员的身份处理（只读，加三处设置写入）。
 - 没有看成员 cookie：`<前缀>admin/` 下的页面 `204`（带管理员自己的 `X-Nexus-Tenant`）；`<前缀>api/` 下一律 `403`；别的页面 `403`——管理员账号自己没有蜂巢可看。地址里有网关会改写的写法照 v1.6 的规矩 `403`。
 
@@ -563,6 +563,8 @@ verify 仍不做文件 IO：标记与 `disabled` 一样在后台线程读账号�
 | `team`、`team/view`、`team/accounts`、`team/accounts/disable`、`team/accounts/enable`、`team/accounts/password` | `404` | 有 |
 
 `404` 的体是 `{"ok": false, "error": "not_found"}`，在鉴权之前就回，不看 cookie。`me` 在两边都多回 `"port": "admin"` 或 `"employee"`。
+
+`GET /api/auth/health` 在管理端口上 `sharedPassword` 与 `anonymousReport` 都是 `false`（登录页不在那里提供共享口令），别的键照旧；员工端口与没有端口头时与 v1.9 逐字节相同。
 
 ### 升级（规范性）
 

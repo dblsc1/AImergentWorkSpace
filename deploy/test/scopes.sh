@@ -8,7 +8,7 @@
 #   不带凭据     单人模式：只能上报，开出来的运行标 unverified，碰不到验证过的运行；多账号：一律被拒
 #   伪造的范围头 / 匿名头 / 绕路的路径：都没用。单个吊销立即生效。匿名上报有限速、有同时在跑的上限。
 #
-# 前提：站点已起好，.env 里设了 AUTH_SECRET。单人模式用共享口令登录；开了账号时用 alice 登录（同 accounts.sh）。
+# 前提：站点已起好，.env 里设了 AUTH_SECRET。单人模式用共享口令登录；开了账号时用 carol 登录（同 accounts.sh）。
 # 整站挂子路径时先 export HONEYCOMB_BASE_PATH=/Cockpit/。
 #
 # 用法：deploy/test/scopes.sh <密码> [基址，缺省 http://127.0.0.1:8800]
@@ -34,7 +34,7 @@ LIST='{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 
 for _ in $(seq 30); do "${C[@]}" -f "$BASE/api/auth/health" >/dev/null && break; sleep 1; done
 MULTI=$("${C[@]}" "$BASE/api/auth/health" | py 'print(int(r["accounts"]))')
-if [ "$MULTI" = 1 ]; then LOGIN="{\"username\":\"alice\",\"password\":\"$PW\"}"; else LOGIN="{\"password\":\"$PW\"}"; fi
+if [ "$MULTI" = 1 ]; then LOGIN="{\"username\":\"carol\",\"password\":\"$PW\"}"; else LOGIN="{\"password\":\"$PW\"}"; fi
 check "登录" "$(code -c "$J" -X POST -H "$JSON" -d "$LOGIN" "$BASE/api/auth/login")" 204
 mint() {  # 范围 → 「令牌 id」
   "${C[@]}" -b "$J" -X POST -H "$JSON" -d "{\"scope\":\"$1\",\"name\":\"ci-$1\"}" "$BASE/api/auth/tokens" \

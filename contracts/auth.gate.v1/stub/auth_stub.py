@@ -3,7 +3,7 @@
 
 这是什么
   开源版 HoneyComb 需要一道登录门，但不该捆绑任何真实账号系统。
-  本文件用标准库实现 `auth.gate.v1`（v1.9）契约的端点，零第三方依赖、零数据库。
+  本文件用标准库实现 `auth.gate.v1`（v1.10）契约的端点，零第三方依赖、零数据库。
   契约原文：<总入口>/contracts/auth.gate.v1/contract.md
 
 两种登录，可以同时开
@@ -62,6 +62,9 @@
     AUTH_TEAM_ADMINS     （v1.6）逗号分隔的账号名；这些账号能在「团队」页只读地看别的账号的数据，
                          （v1.7）并能替成员改三处设置（MEMBER_SETTINGS_WRITES），
                          （v1.8）并能建账号、停用 / 启用、重设成员密码。空 = 关
+    AUTH_ADMIN_BIND / AUTH_EMPLOYEE_BIND
+                         （v1.10）管理端口 / 员工端口的对外地址（如 127.0.0.1:8831）。只用来在「登错端口」的
+                         403 里告诉登录页端口号（取最后一个冒号后面的数，只写端口也认）；没设 = 回 null。端口本身由网关定
 
 为什么不给默认口令
   给了就一定会有人原样部署上公网。关键配置不许弱默认值 ——
@@ -118,6 +121,18 @@ MAX_TOKENS_TOTAL = 1000  # 全部身份加起来的上限：令牌文件与内�
 TOKEN_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 VIEW_COOKIE_NAME = COOKIE_NAME + "_view"  # v1.6：团队管理员「看某个成员」的 cookie
 VIEW_TTL = 8 * 3600
+# v1.10 管理端口与员工端口：网关在每个请求上带 X-Nexus-Port；没有 / 不是这两个值 = 与 v1.9 完全一样。
+PORT_HEADER = "X-Nexus-Port"
+PORT_ADMIN, PORT_EMPLOYEE = "admin", "employee"
+ADMIN_COOKIE_NAME = "cockpit_admin_session"
+ADMIN_VIEW_COOKIE_NAME = ADMIN_COOKIE_NAME + "_view"
+ERR_ADMIN_ACCOUNT = "admin_account"
+ERR_EMPLOYEE_ACCOUNT = "employee_account"
+ERR_NOT_FOUND = "not_found"
+# 员工端口上不存在的（团队）与管理端口上不存在的（设备令牌）端点；在鉴权之前就回 404
+TEAM_PATHS = frozenset(f"/api/auth/team{tail}" for tail in (
+    "", "/view", "/accounts", "/accounts/disable", "/accounts/enable", "/accounts/password"))
+TOKEN_PATHS = frozenset({"/api/auth/tokens", "/api/auth/tokens/revoke"})
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -154,6 +169,45 @@ TOKEN_TTL = int(os.environ.get("AUTH_TOKEN_DAYS", "365")) * 86400
 ANON_REPORT = _bool("AUTH_ANONYMOUS_REPORT", True)
 # v1.6 团队管理员：账号名（小写）。空 = 功能关。只在有账号时有意义（共享口令身份永远不是管理员）。
 TEAM_ADMINS = frozenset(n.strip().lower() for n in os.environ.get("AUTH_TEAM_ADMINS", "").split(",") if n.strip())
+
+
+def _bind_port(bind: str) -> int | None:
+    """``127.0.0.1:8831`` → 8831：最后一个冒号后面的数（compose 也收只写端口的 ``8831``，同样认）；
+    不是数字、不在 1–65535 都是 None。"""
+    tail = bind.strip().rpartition(":")[2]
+    return int(tail) if tail.isascii() and tail.isdigit() and 1 <= int(tail) <= 65535 else None
+
+
+# v1.10：登错端口的 403 里给登录页的端口号（启动时读一次）
+BIND_PORTS = {PORT_ADMIN: _bind_port(os.environ.get("AUTH_ADMIN_BIND", "")),
+              PORT_EMPLOYEE: _bind_port(os.environ.get("AUTH_EMPLOYEE_BIND", ""))}
+
+
+def port_of(headers) -> str | None:
+    """这个请求在哪一边：恰好 ``admin`` 或 ``employee``（去掉两端空白后全等）；缺了、大小写不同、
+    重复 / 逗号拼接的头、别的值一律 None = 与 v1.9 完全一样。每个请求只读一次，往下传。"""
+    values = headers.get_all(PORT_HEADER) or []
+    value = values[0].strip() if len(values) == 1 else ""
+    return value if value in (PORT_ADMIN, PORT_EMPLOYEE) else None
+
+
+def session_cookie_name(port: str | None) -> str:
+    return ADMIN_COOKIE_NAME if port == PORT_ADMIN else COOKIE_NAME
+
+
+def view_cookie_name(port: str | None) -> str | None:
+    """看成员 cookie 的名字；员工端口上没有「看成员」，回 None（不读、不设、不清）。"""
+    return None if port == PORT_EMPLOYEE else ADMIN_VIEW_COOKIE_NAME if port == PORT_ADMIN else VIEW_COOKIE_NAME
+
+
+def side_allows(tenant: str | None, port: str | None, by_id: dict) -> bool:
+    """会话解出的租户能不能待在这一边：管理端口只收管理员账号，员工端口不收管理员账号。
+    令牌的格式与签名两边一样，挡住「把一边的 cookie 值换个名字塞给另一边」的就是这一问。"""
+    if tenant is None:
+        return False
+    if port == PORT_ADMIN:
+        return is_team_admin(tenant, by_id)
+    return port is None or not is_team_admin(tenant, by_id)
 # 上报面（report 范围与匿名的全部权限）：恰好这五个 POST（v1.5 加 usage）。对 X-Original-URI 的**原样字节**做全匹配——
 # 不解码、不规范化：带 %XX、//、结尾斜杠、大小写不同的写法一律不在表里。这样门认的路径与 nginx
 # 规范化后转给后端的路径只可能是同一个，没有「门看是 A、后端收到 B」的缝。
@@ -776,12 +830,49 @@ def device_identity(token: str, now: int | None = None) -> tuple[str, str] | Non
 def verify_access(headers) -> tuple[int, dict]:
     """verify 的判据 → (状态码, 响应头)。任何异常 401（不变量 3）。"""
     try:
-        return _verify(headers)
+        return _verify(headers, port_of(headers))
     except Exception:
         return 401, {}
 
 
-def _verify(headers) -> tuple[int, dict]:
+def _admin_page(uri: str | None) -> bool:
+    """管理端口、没在看成员时，这个地址算不算 <前缀>admin/ 下的页面（或恰好 <前缀>admin）。
+    网关会改写的写法（``//``、``.`` / ``..`` 段、反斜杠；先解一遍 ``%XX``）一律不算，规矩同 _page_path。"""
+    path = unquote((uri or "").split("?", 1)[0].split("#", 1)[0])
+    if not path.startswith("/") or "//" in path or "\\" in path or any(seg in (".", "..") for seg in path.split("/")):
+        return False
+    return path == f"{BASE_PATH}admin" or path.startswith(f"{BASE_PATH}admin/")
+
+
+def _member_view_answer(member: tuple[str, str], method: str | None, uri: str | None) -> tuple[int, dict]:
+    """v1.6 / v1.7：管理员在看这个成员时，这个请求怎么答。"""
+    if _member_settings_write(method, uri):  # v1.7：替成员改设置的三处，按人的会话放行（不带范围头）
+        return 204, {"X-Nexus-Tenant": member[0]}
+    area = _api_area(uri)
+    readable = scope_allows("read", method, uri, area) if area is not None else _page_path(uri)
+    if method not in ("GET", "HEAD") or not readable:
+        return 403, {}
+    return 204, {"X-Nexus-Tenant": member[0], "X-Nexus-Scope": "read"}
+
+
+def _verify_admin_port(headers, method: str | None, uri: str | None) -> tuple[int, dict]:
+    """v1.10 管理端口：只认管理端口的会话 cookie、且必须是管理员账号；带 Authorization 一律 401（哪怕同时带着
+    有效 cookie），没有匿名。看着成员时按 v1.6 / v1.7；没看时只放 <前缀>admin/ 下的页面。"""
+    if headers.get_all("Authorization"):
+        return 401, {}
+    by_id = ACCOUNTS.by_id
+    tenant = token_tenant(_cookie_value(headers.get("Cookie"), ADMIN_COOKIE_NAME), by_id=by_id)
+    if not tenant or tenant in ACCOUNTS.must_change or not side_allows(tenant, PORT_ADMIN, by_id):
+        return 401, {}
+    member = viewed_member(_cookie_value(headers.get("Cookie"), ADMIN_VIEW_COOKIE_NAME), tenant, by_id)
+    if member is not None:
+        return _member_view_answer(member, method, uri)
+    if method in ("GET", "HEAD") and _admin_page(uri):
+        return 204, {"X-Nexus-Tenant": tenant}
+    return 403, {}
+
+
+def _verify(headers, port: str | None) -> tuple[int, dict]:
     """调用方分四类，按出示的凭据定，**出示了就只看它，绝不降级**：
       Bearer        设备令牌。无效 / 过期 / 吊销 401；有效但范围不够 403
       会话 cookie   人。原样放行（不带范围头）
@@ -793,6 +884,8 @@ def _verify(headers) -> tuple[int, dict]:
         return 401, {}
     auth = auths[0].strip(" \t") if auths else ""  # 出示了（哪怕是空的）看 auths，不看解析出来的值
     method, uri = headers.get("X-Original-Method"), headers.get("X-Original-URI")
+    if port == PORT_ADMIN:
+        return _verify_admin_port(headers, method, uri)
     scheme, _, token = auth.partition(" ")
     if scheme.lower() == "bearer":
         area = _api_area(uri)  # 令牌只开接口，不开页面
@@ -800,24 +893,24 @@ def _verify(headers) -> tuple[int, dict]:
         if ident is None:
             return 401, {}
         tenant, scope = ident
+        if port == PORT_EMPLOYEE and is_team_admin(tenant, ACCOUNTS.by_id):  # v1.10：管理员账号名下的设备令牌不在员工端口用
+            return 401, {}
         if not scope_allows(scope, method, uri, area):
             return 403, {}
         return 204, {"X-Nexus-Scope": scope, **({"X-Nexus-Tenant": tenant} if tenant else {})}
-    cookie = _cookie_value(headers.get("Cookie"))
-    if cookie or auths or _has_cookie(headers.get("Cookie")):  # 出示了就不降级：空 cookie / 空 Authorization 也是 401，不是匿名
+    cookie_name = session_cookie_name(port)
+    cookie = _cookie_value(headers.get("Cookie"), cookie_name)
+    if cookie or auths or _has_cookie(headers.get("Cookie"), cookie_name):  # 出示了就不降级：空 cookie / 空 Authorization 也是 401，不是匿名
         by_id = ACCOUNTS.by_id  # 同一份快照：下面的管理员判断与取成员名不会跨过一次刷新
         tenant = token_tenant(cookie, by_id=by_id)
         if tenant is None or tenant in ACCOUNTS.must_change:  # v1.9：须改密码的账号，会话到不了任何页面与接口
             return 401, {}
-        member = viewed_member(_cookie_value(headers.get("Cookie"), VIEW_COOKIE_NAME), tenant, by_id)
+        if not side_allows(tenant, port, by_id):  # v1.10：员工端口不收管理员账号的会话
+            return 401, {}
+        view_name = view_cookie_name(port)  # 员工端口上没有「看成员」：不读
+        member = viewed_member(_cookie_value(headers.get("Cookie"), view_name), tenant, by_id) if view_name else None
         if member is not None:  # v1.6：管理员在只读地看这个成员——只放 GET / HEAD，接口只放 read 能读的那两处
-            if _member_settings_write(method, uri):  # v1.7：替成员改设置的三处，按人的会话放行（不带范围头）
-                return 204, {"X-Nexus-Tenant": member[0]}
-            area = _api_area(uri)
-            readable = scope_allows("read", method, uri, area) if area is not None else _page_path(uri)
-            if method not in ("GET", "HEAD") or not readable:
-                return 403, {}
-            return 204, {"X-Nexus-Tenant": member[0], "X-Nexus-Scope": "read"}
+            return _member_view_answer(member, method, uri)
         return 204, {"X-Nexus-Tenant": tenant} if tenant else {}
     # 匿名。单人模式 = 开着共享口令、一个账号都没有：只有这时「不带租户 = u_local」是唯一的那份数据；
     # 有账号就没有可归属的租户，一律 401（宁可拒绝）。
@@ -889,9 +982,9 @@ def _cookie_value(header: str | None, cookie_name: str = COOKIE_NAME) -> str:
     return ""
 
 
-def _has_cookie(header: str | None) -> bool:
+def _has_cookie(header: str | None, cookie_name: str = COOKIE_NAME) -> bool:
     """会话 cookie 出现了（值可以是空的）。别的 cookie 不算。"""
-    return any(p.strip().partition("=")[0] == COOKIE_NAME for p in (header or "").split(";"))
+    return any(p.strip().partition("=")[0] == cookie_name for p in (header or "").split(";"))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -930,15 +1023,45 @@ class Handler(BaseHTTPRequestHandler):
         return {"Set-Cookie": "; ".join(bits)}
 
     def _session_cookies(self, token: str, ttl: int) -> dict:
-        """登录 / 登出回的 Set-Cookie：会话 cookie；开了团队功能时再加一条清掉看成员 cookie 的（v1.6）。
-        没开团队功能时与 v1.5 逐字节相同（只有一条）。"""
-        session = self._set_cookie(token, ttl)
-        if not TEAM_ADMINS:
+        """登录 / 登出回的 Set-Cookie：这一边的会话 cookie；再加一条清掉这一边看成员 cookie 的（v1.6）。
+        没开团队功能（无端口）时与 v1.5 逐字节相同（只有一条）；员工端口没有看成员 cookie，只有一条；
+        管理端口两条都回，只设、只清自己这一边的名字（v1.10）。"""
+        session = self._set_cookie(token, ttl, session_cookie_name(self._port))
+        view_name = view_cookie_name(self._port)
+        if view_name is None or (self._port is None and not TEAM_ADMINS):
             return session
-        return {"Set-Cookie": [session["Set-Cookie"], self._set_cookie("", 0, VIEW_COOKIE_NAME)["Set-Cookie"]]}
+        return {"Set-Cookie": [session["Set-Cookie"], self._set_cookie("", 0, view_name)["Set-Cookie"]]}
+
+    def _identity(self, by_id: dict | None = None) -> str | None:
+        """这一边的会话 cookie 对应的租户（共享口令身份为 ""）；没有效会话、或账号类别不属于这一边为 None（v1.10）。"""
+        by_id = ACCOUNTS.by_id if by_id is None else by_id
+        tenant = token_tenant(_cookie_value(self.headers.get("Cookie"), session_cookie_name(self._port)), by_id=by_id)
+        return tenant if side_allows(tenant, self._port, by_id) else None
+
+    def _view_value(self) -> str:
+        view_name = view_cookie_name(self._port)
+        return _cookie_value(self.headers.get("Cookie"), view_name) if view_name else ""
 
     def _tenant(self) -> str | None:
-        return token_tenant(_cookie_value(self.headers.get("Cookie")))
+        return self._identity()
+
+    def _missing_here(self) -> bool:
+        """v1.10：这个端点在这一边不存在就回 404（在读 cookie、读体之前）。"""
+        path = self.path
+        if (self._port == PORT_EMPLOYEE and path in TEAM_PATHS) or (self._port == PORT_ADMIN and path in TOKEN_PATHS):
+            self.close_connection = True  # 体没读：不能留着 keep-alive 把它当下一个请求
+            self._json(404, {"ok": False, "error": ERR_NOT_FOUND})
+            return True
+        return False
+
+    def _unrouted_method(self) -> None:
+        """没实现的方法：本来是 501；在不存在的端点上（带端口时）先回 404，所以 PUT / DELETE 等也一样。"""
+        self._port = port_of(self.headers)
+        if self._missing_here():
+            return
+        self.send_error(501, f"Unsupported method ({self.command!r})")
+
+    do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_HEAD = _unrouted_method
 
     def _client_ip(self) -> str:
         # 网关的 X-Forwarded-For 是 $proxy_add_x_forwarded_for：客户端自带的值在前，
@@ -948,12 +1071,16 @@ class Handler(BaseHTTPRequestHandler):
 
     # ── 路由 ────────────────────────────────────────────────────
     def do_GET(self) -> None:  # noqa: N802
+        self._port = port_of(self.headers)
+        if self._missing_here():
+            return
         if self.path == "/api/auth/health":
             # accounts / sharedPassword：登录页据此决定要不要显示「账号」一栏
+            admin_side = self._port == PORT_ADMIN  # v1.10：管理端口上共享口令与匿名上报都不存在，登录页别提供
             self._json(200, {"status": "ok", "accounts": bool(ACCOUNTS.by_id),
-                             "sharedPassword": bool(PASSWORD),
+                             "sharedPassword": bool(PASSWORD) and not admin_side,
                              # v1.4：此刻不带凭据能不能上报（开关开着且是单人模式）
-                             "anonymousReport": ACCOUNTS.anonymous_allowed()})
+                             "anonymousReport": ACCOUNTS.anonymous_allowed() and not admin_side})
         elif self.path == "/api/auth/verify":
             self._status_only(*verify_access(self.headers))
         elif self.path == "/api/auth/tokens":
@@ -962,24 +1089,28 @@ class Handler(BaseHTTPRequestHandler):
             self._team_members()
         elif self.path == "/api/auth/me":
             tenant = self._tenant()
+            port = {"port": self._port} if self._port else {}  # v1.10：只在 200 的答案里
             if tenant is None:
                 self._json(401, {"ok": False, "error": "not_logged_in"})
             elif not tenant:
-                self._json(200, {"ok": True, "user": {"id": LOCAL_TENANT, "name": "local"}})
+                self._json(200, {"ok": True, "user": {"id": LOCAL_TENANT, "name": "local"}, **port})
             elif known := ACCOUNTS.by_id.get(tenant):
                 out = {"ok": True, "user": {"id": tenant, "name": known[0]}}
                 if tenant in ACCOUNTS.must_change:
                     out[MUST_CHANGE_KEY] = True
-                member = viewed_member(_cookie_value(self.headers.get("Cookie"), VIEW_COOKIE_NAME), tenant, ACCOUNTS.by_id)
+                member = viewed_member(self._view_value(), tenant, ACCOUNTS.by_id)
                 if member:
                     out["viewing"] = {"id": member[0], "name": member[1]}
-                self._json(200, out)
+                self._json(200, {**out, **port})
             else:  # 账号恰好在这一瞬间被删：按没登录处理
                 self._json(401, {"ok": False, "error": "not_logged_in"})
         else:
             self._status_only(404)
 
     def do_POST(self) -> None:  # noqa: N802
+        self._port = port_of(self.headers)
+        if self._missing_here():
+            return
         if self.path == "/api/auth/login":
             self._login()
         elif self.path == "/api/auth/logout":
@@ -1057,7 +1188,7 @@ class Handler(BaseHTTPRequestHandler):
         # 否则改密码恰好发生在两步之间时，旧 cookie 会换到一个用新盐签的、改完密码
         # 依旧有效的令牌（Codex 审核）。
         by_id = ACCOUNTS.by_id
-        tenant = token_tenant(_cookie_value(self.headers.get("Cookie")), by_id=by_id)
+        tenant = self._identity(by_id)
         if tenant is None:
             self._json(401, {"ok": False, "error": "not_logged_in"})
             return
@@ -1104,7 +1235,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _team_admin_tenant(self, by_id: dict) -> str | None:
         """会话 cookie 对应的管理员租户；已回过 401 / 403 时返回 None。只认会话 cookie，不认 Bearer。"""
-        tenant = token_tenant(_cookie_value(self.headers.get("Cookie")), by_id=by_id)
+        tenant = self._identity(by_id)
         if tenant is None:
             self._json(401, {"ok": False, "error": "not_logged_in"})
         elif self._password_change_required(tenant):
@@ -1124,7 +1255,7 @@ class Handler(BaseHTTPRequestHandler):
         off = ACCOUNTS.disabled
         members = sorted(({"id": i, "name": n, "disabled": i in off} for i, (n, _) in by_id.items() if i != admin),
                          key=lambda m: m["name"])
-        member = viewed_member(_cookie_value(self.headers.get("Cookie"), VIEW_COOKIE_NAME), admin, by_id)
+        member = viewed_member(self._view_value(), admin, by_id)
         self._json(200, {"ok": True, "members": members,
                          "viewing": {"id": member[0], "name": member[1]} if member else None})
 
@@ -1139,12 +1270,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         target = body.get("user")
         if target is None:
-            self._status_only(204, self._set_cookie("", 0, VIEW_COOKIE_NAME))
+            self._status_only(204, self._set_cookie("", 0, view_cookie_name(self._port)))
         elif not isinstance(target, str) or target == admin or target not in by_id:
             self._json(404, {"ok": False, "error": "no_such_member"})
         else:
             value = issue_view_cookie_value(admin, target, by_id[admin][1])
-            self._status_only(204, self._set_cookie(value, VIEW_TTL, VIEW_COOKIE_NAME))
+            self._status_only(204, self._set_cookie(value, VIEW_TTL, view_cookie_name(self._port)))
 
     # ── v1.8：网页管账号 ────────────────────────────────────────
     def _team_admin_body(self) -> tuple[dict, str, dict] | None:
@@ -1261,7 +1392,7 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_json(require_type=True)
         if body is None:
             return
-        tenant = token_tenant(_cookie_value(self.headers.get("Cookie")), by_id=ACCOUNTS.by_id)
+        tenant = self._identity()
         if tenant is None:
             self._json(401, {"ok": False, "error": "not_logged_in"})
             return
@@ -1338,6 +1469,11 @@ class Handler(BaseHTTPRequestHandler):
         if ok is None:
             LIMITER.fail(ip)
             self._status_only(401)
+            return
+        # v1.10：口令验过之后才看账号类别；登错端口不发 cookie、不计失败（口令是对的）
+        wrong = {PORT_ADMIN: (ERR_EMPLOYEE_ACCOUNT, PORT_EMPLOYEE), PORT_EMPLOYEE: (ERR_ADMIN_ACCOUNT, PORT_ADMIN)}.get(self._port)
+        if wrong and (username.lower() in TEAM_ADMINS) == (self._port == PORT_EMPLOYEE):
+            self._json(403, {"ok": False, "error": wrong[0], "port": BIND_PORTS[wrong[1]]})
             return
         # v1.6：登录同时清掉看成员 cookie——上一次留下的还没过期时，重新登录的管理员不该不知不觉看着别人的数据
         self._status_only(204, self._session_cookies(issue_token(*ok), SESSION_TTL))

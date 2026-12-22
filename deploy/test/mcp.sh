@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MCP 工具（contracts/mcp.tools.v1 传输 + mcp.tools.v2 工具集）从门外验：设备令牌（auth.gate v1.3）经网关调 MCP，
 # 两个账号的数据互相看不见；令牌开不了聊天后端；带陌生 Origin 403；时间缺偏移 400。
-# 前提：同 tokens.sh（alice、bob 两个账号，密码都是 $1，严格租户，设了 AUTH_SECRET，站点已起好）。
+# 前提：同 tokens.sh（carol、bob 两个员工账号，密码都是 $1，严格租户，设了 AUTH_SECRET，站点已起好）。
 # 在 deploy/ 下跑（命令行发令牌要用 compose）。
 #
 # 用法：deploy/test/mcp.sh <密码> [基址，缺省 http://127.0.0.1:8800]
@@ -23,12 +23,12 @@ mcp() {  # 令牌 方法 params [curl 选项] → 响应体
 }
 py() { python3 -c "import json,sys; r=json.load(sys.stdin); $1"; }
 
-# alice 建一棵自己的树
+# carol 建一棵自己的树
 "${C[@]}" -c "$A" -o /dev/null -X POST -H 'Content-Type: application/json' \
-  -d "{\"username\":\"alice\",\"password\":\"$PW\"}" "$BASE/api/auth/login"
+  -d "{\"username\":\"carol\",\"password\":\"$PW\"}" "$BASE/api/auth/login"
 Z=$(post /api/core/planner/zones '{"name":"mcp-zone"}' -b "$A" | py 'print(r["id"])')
 P=$(post /api/core/planner/projects "{\"zoneId\":\"$Z\",\"name\":\"mcp-proj\"}" -b "$A" | py 'print(r["id"])')
-T=$(post /api/core/planner/tasks "{\"projectId\":\"$P\",\"name\":\"alice-mcp-task\"}" -b "$A" | py 'print(r["id"])')
+T=$(post /api/core/planner/tasks "{\"projectId\":\"$P\",\"name\":\"carol-mcp-task\"}" -b "$A" | py 'print(r["id"])')
 TOK=$(post /api/auth/tokens '{"label":"mcp"}' -b "$A" | py 'print(r["token"])')
 BOB=$(docker compose exec -T auth python /app/auth_stub.py token bob 2>/dev/null)
 sleep 3  # 命令行发的令牌：auth 后台每 2 秒重读令牌文件
@@ -47,7 +47,7 @@ check "initialize 的 instructions：先调 Get_Started，上报审计不由 AI 
 check "v1 工具名只回迁移说明" \
   "$(mcp "$TOK" tools/call '{"name":"get_task_tree","arguments":{}}' \
      | py 's=r["result"]["structuredContent"]; print(r["result"]["isError"], s["deprecated"], s["use"])')" "False True Get_View"
-check "bob 看不到 alice 的第一级规则" \
+check "bob 看不到 carol 的第一级规则" \
   "$(mcp "$BOB" tools/call '{"name":"Get_Rules","arguments":{"level":1}}' | py 'print(r["result"]["structuredContent"]["level1"]["rules"])')" "[]"
 # nexus-core v2.7 AI 匹配：设备令牌上传一段活动 → 令牌直连 matches / unmatch 403（MCP v2 不再包装它们）
 SEG=$(python3 -c "
@@ -62,13 +62,13 @@ check "令牌直连 matches 被拒" "$(post /api/core/activity/suggestions/match
 check "令牌直连 unmatch 被拒" "$(post "/api/core/activity/suggestions/$S/unmatch" '' -H "Authorization: Bearer $TOK" -o /dev/null -w '%{http_code}')" 403
 check "令牌直连也读得到历史（只读，同建议列表）" \
   "$("${C[@]}" -H "Authorization: Bearer $TOK" "$BASE/api/core/activity/suggestions/history" -o /dev/null -w '%{http_code}')" 200
-check "alice 经 MCP 看得到自己的任务" \
+check "carol 经 MCP 看得到自己的任务" \
   "$(mcp "$TOK" tools/call '{"name":"Get_View","arguments":{"depth":"task"}}' \
      | py "print([i['name'] for z in r['result']['structuredContent']['tree'] for p in z.get('children', []) for i in p.get('children', []) if i['id']=='$T'])")" \
-  "['alice-mcp-task']"
-check "bob 经 MCP 看不到 alice 的任务" \
+  "['carol-mcp-task']"
+check "bob 经 MCP 看不到 carol 的任务" \
   "$(mcp "$BOB" tools/call '{"name":"Get_View","arguments":{"depth":"task"}}' \
-     | grep -c alice-mcp-task || true)" 0
+     | grep -c carol-mcp-task || true)" 0
 check "经 MCP 提议新任务（只是提议，什么都没建）" \
   "$(mcp "$TOK" tools/call "{\"name\":\"CRUD_Honeycomb\",\"arguments\":{\"op\":\"create\",\"kind\":\"task\",\"name\":\"mcp-ci-new\",\"to\":\"$P\",\"reason\":\"ci\"}}" \
      | py 's=r["result"]; print(s["isError"], s["structuredContent"]["result"]["ok"], s["structuredContent"]["result"]["status"])')" "False True pending"
@@ -76,8 +76,8 @@ check "提议没有直接施加（总开关没开 → 403）" \
   "$(mcp "$TOK" tools/call "{\"name\":\"CRUD_Honeycomb\",\"arguments\":{\"op\":\"rename\",\"target\":\"$T\",\"name\":\"mcp-ci-renamed\",\"direct_apply\":true}}" \
      | py 's=r["result"]; print(s["isError"], s["structuredContent"]["error"]["status"])')" "True 403"
 check "任务名没变" \
-  "$("${C[@]}" -b "$A" "$BASE/api/core/views/tree" | py "print([t['name'] for p in r['projects'] for t in p['tasks'] if t['id']=='$T'])")" "['alice-mcp-task']"
-check "bob 经 MCP 提议不了 alice 的项目（对不上）" \
+  "$("${C[@]}" -b "$A" "$BASE/api/core/views/tree" | py "print([t['name'] for p in r['projects'] for t in p['tasks'] if t['id']=='$T'])")" "['carol-mcp-task']"
+check "bob 经 MCP 提议不了 carol 的项目（对不上）" \
   "$(mcp "$BOB" tools/call "{\"name\":\"CRUD_Honeycomb\",\"arguments\":{\"op\":\"create\",\"kind\":\"task\",\"name\":\"x\",\"to\":\"$P\"}}" \
      | py 's=r["result"]; print(s["isError"], s["structuredContent"]["error"]["status"])')" "True 400"
 check "会话 cookie 也能调 MCP" \

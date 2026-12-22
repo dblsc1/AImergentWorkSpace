@@ -1,4 +1,4 @@
-"""auth.gate.v1.9 占位实现：真起进程、真发 HTTP，按契约逐条核对。"""
+"""auth.gate.v1.10 占位实现：真起进程、真发 HTTP，按契约逐条核对。"""
 
 from __future__ import annotations
 
@@ -2256,3 +2256,546 @@ def test_flag_set_by_another_process_takes_effect_within_reload_every(stub, user
     time.sleep(2.6)
     assert _verify(stub, bob)[0] == 401
     assert json.loads(stub.req("GET", "/api/auth/me", cookie=bob)[2])[MUST_KEY] is True
+
+
+# ── 管理端口与员工端口（v1.10）────────────────────────────────────────
+
+PORT_HEADER = "X-Nexus-Port"
+ADMIN_SIDE, EMPLOYEE_SIDE = "admin", "employee"
+ADMIN_SESSION, ADMIN_VIEW = "cockpit_admin_session", "cockpit_admin_session_view"
+EMPLOYEE_SESSION = "cockpit_session"
+SHARED_PW = "shared-pass-1"
+NOT_FOUND = (404, {"ok": False, "error": "not_found"})
+PORT_ENV = {"AUTH_ADMIN_BIND": "127.0.0.1:8831", "AUTH_EMPLOYEE_BIND": "0.0.0.0:8080"}
+
+
+def _side_raw(stub, side, method, path, body=None, cookie="", headers=()):
+    """带（或不带）端口头发请求；返回 (状态码, 全部响应头的列表, 体)。side 可以是一串原始头值的列表（测重复头）。"""
+    c = http.client.HTTPConnection("127.0.0.1", stub.port, timeout=10)
+    c.putrequest(method, path, skip_accept_encoding=True)
+    for value in ([] if side is None else side if isinstance(side, list) else [side]):
+        c.putheader(PORT_HEADER, value)
+    if cookie:
+        c.putheader("Cookie", cookie)
+    for k, v in headers:
+        c.putheader(k, v)
+    raw = json.dumps(body).encode() if body is not None else b""
+    if body is not None:
+        c.putheader("Content-Type", "application/json")
+    c.putheader("Content-Length", str(len(raw)))
+    c.endheaders(raw)
+    r = c.getresponse()
+    out = r.status, r.getheaders(), r.read()
+    c.close()
+    return out
+
+
+def _cookie_names(resp):
+    return [v.split("=", 1)[0] for k, v in resp[1] if k.lower() == "set-cookie"]
+
+
+def _json_of(resp):
+    return json.loads(resp[2]) if resp[2] else None
+
+
+def _in(stub, side, user=None, password=PW):
+    """在这一边登录；返回 (状态码, 会话 cookie 的 name=value 串, 整个响应)。"""
+    resp = _side_raw(stub, side, "POST", "/api/auth/login", {"username": user, "password": password} if user else {"password": password})
+    first = next((v.split(";")[0] for k, v in resp[1] if k.lower() == "set-cookie"), "")
+    return resp[0], first, resp
+
+
+def _check(stub, side, cookie, method="GET", uri="/admin/", headers=()):
+    resp = _side_raw(stub, side, "GET", "/api/auth/verify", cookie=cookie,
+                     headers=[("X-Original-Method", method), ("X-Original-URI", uri), *headers])
+    return resp[0], {k: v for k, v in resp[1]}
+
+
+def _rename(cookie, name):
+    return f"{name}={cookie.partition('=')[2]}"
+
+
+@pytest.fixture
+def ports(users):
+    s = Stub({**users, "AUTH_TEAM_ADMINS": "alice", "AUTH_PASSWORD": SHARED_PW, **PORT_ENV})
+    yield s
+    s.stop()
+
+
+def test_without_a_recognised_port_everything_is_v19(ports, users):
+    def sequence(side):
+        out = []
+        for user, pw in (("alice", PW), ("bob", PW), (None, SHARED_PW)):
+            status, cookie, resp = _in(ports, side, user, pw)
+            out.append((status, _cookie_names(resp), resp[2]))
+            if status == 204:
+                out.append(_check(ports, side, cookie, "GET", "/api/core/views/tree")[0])
+                me = _side_raw(ports, side, "GET", "/api/auth/me", cookie=cookie)
+                out.append((me[0], me[2]))
+                team = _side_raw(ports, side, "GET", "/api/auth/team", cookie=cookie)
+                out.append((team[0], team[2]))
+                tokens = _side_raw(ports, side, "GET", "/api/auth/tokens", cookie=cookie)
+                out.append(tokens[0])
+        out.append(_json_of(_side_raw(ports, side, "GET", "/api/auth/health")))
+        return out
+
+    for raw in (None, "Admin", "admin, employee"):  # 口令错：同一个 401（只数 3 次，不碰限次）
+        assert _in(ports, raw, "bob", "wrong-pass-9")[0] == 401
+    baseline = sequence(None)
+    assert baseline[0] == (204, [EMPLOYEE_SESSION, EMPLOYEE_SESSION + "_view"], b"")
+    health = baseline[-1]
+    assert health["sharedPassword"] is True and health["anonymousReport"] is False
+    for raw in ("Admin", "ADMIN", "Employee", "other", "", "admin, employee", "admin,employee", "employee ,admin"):
+        assert sequence(raw) == baseline, raw
+    # 同名头出现两次也不算（哪怕两次值一样）
+    assert sequence(["admin", "admin"]) == baseline
+    assert sequence(["employee", "admin"]) == baseline
+
+
+def test_surrounding_whitespace_in_port_value_is_stripped(ports):
+    assert _in(ports, "  admin\t", "alice")[0] == 204
+    assert _in(ports, " employee ", "bob")[0] == 204
+    assert _in(ports, " employee ", "alice")[0] == 403
+
+
+def test_login_table_by_side(ports):
+    for side, user, want in [
+        (EMPLOYEE_SIDE, "bob", 204), (EMPLOYEE_SIDE, None, 204), (EMPLOYEE_SIDE, "alice", 403),
+        (ADMIN_SIDE, "alice", 204), (ADMIN_SIDE, "bob", 403), (ADMIN_SIDE, None, 403),
+    ]:
+        status, _, resp = _in(ports, side, user, SHARED_PW if user is None else PW)
+        assert status == want, (side, user)
+        if want == 403:
+            assert "Set-Cookie" not in {k for k, _ in resp[1]} and not _cookie_names(resp), (side, user)
+            assert resp[2] and ("application/json" in dict(resp[1])["Content-Type"])
+    assert _json_of(_in(ports, EMPLOYEE_SIDE, "alice")[2]) == {"ok": False, "error": "admin_account", "port": 8831}
+    assert _json_of(_in(ports, ADMIN_SIDE, "bob")[2]) == {"ok": False, "error": "employee_account", "port": 8080}
+    assert _json_of(_in(ports, ADMIN_SIDE, None, SHARED_PW)[2]) == {"ok": False, "error": "employee_account", "port": 8080}
+    # 用户名不分大小写、两端空白去掉，类别照样认得出
+    assert _in(ports, EMPLOYEE_SIDE, " ALICE ")[0] == 403
+    # 管理端口登录成功：管理端口的两个名字，别的名字一个也没有
+    assert _cookie_names(_in(ports, ADMIN_SIDE, "alice")[2]) == [ADMIN_SESSION, ADMIN_VIEW]
+    assert _cookie_names(_in(ports, EMPLOYEE_SIDE, "bob")[2]) == [EMPLOYEE_SESSION]
+    assert _cookie_names(_in(ports, EMPLOYEE_SIDE, None, SHARED_PW)[2]) == [EMPLOYEE_SESSION]
+
+
+def test_wrong_password_is_401_on_both_sides_for_both_kinds(ports):
+    for side in (ADMIN_SIDE, EMPLOYEE_SIDE):
+        for user in ("alice", "bob", "nobody", None):
+            status, _, resp = _in(ports, side, user, "wrong-pass-9")
+            assert (status, resp[2], _cookie_names(resp)) == (401, b"", []), (side, user)
+
+
+def test_wrong_side_logins_are_not_counted_by_the_throttle(ports):
+    for _ in range(12):
+        assert _in(ports, EMPLOYEE_SIDE, "alice")[0] == 403
+        assert _in(ports, ADMIN_SIDE, "bob")[0] == 403
+        assert _in(ports, ADMIN_SIDE, None, SHARED_PW)[0] == 403
+    assert _in(ports, EMPLOYEE_SIDE, "bob")[0] == 204
+    assert _in(ports, ADMIN_SIDE, "alice")[0] == 204
+    # 口令错照旧计数：到 10 次就 429（哪一边都一样）
+    for _ in range(10):
+        assert _in(ports, ADMIN_SIDE, "alice", "wrong-pass-9")[0] == 401
+    assert _in(ports, ADMIN_SIDE, "alice")[0] == 429
+
+
+@pytest.mark.parametrize("bind,want", [
+    ("127.0.0.1:8831", 8831), ("[::1]:9000", 9000), (" 0.0.0.0:65535 ", 65535), ("host:1", 1),
+    ("", None), ("8831", 8831), ("127.0.0.1:", None), ("127.0.0.1:0", None), ("127.0.0.1:65536", None),
+    ("127.0.0.1:80a", None), ("127.0.0.1:-5", None), ("127.0.0.1:+5", None), ("127.0.0.1:٣٣", None),
+    ("127.0.0.1:8831:", None), ("garbage", None),
+])
+def test_port_number_comes_from_the_text_after_the_last_colon(users, bind, want):
+    s = Stub({**users, "AUTH_TEAM_ADMINS": "alice", "AUTH_ADMIN_BIND": bind, "AUTH_EMPLOYEE_BIND": bind})
+    try:
+        assert _json_of(_in(s, EMPLOYEE_SIDE, "alice")[2]) == {"ok": False, "error": "admin_account", "port": want}
+        assert _json_of(_in(s, ADMIN_SIDE, "bob")[2]) == {"ok": False, "error": "employee_account", "port": want}
+    finally:
+        s.stop()
+
+
+def test_port_is_null_when_binds_are_unset(team):
+    assert _json_of(_in(team, EMPLOYEE_SIDE, "alice")[2])["port"] is None
+    assert _json_of(_in(team, ADMIN_SIDE, "bob")[2])["port"] is None
+
+
+def test_each_side_reads_only_its_own_cookie_name(ports):
+    _, admin_cookie, _ = _in(ports, ADMIN_SIDE, "alice")
+    _, bob_cookie, _ = _in(ports, EMPLOYEE_SIDE, "bob")
+    assert admin_cookie.startswith(ADMIN_SESSION + "=") and bob_cookie.startswith(EMPLOYEE_SESSION + "=")
+    assert _check(ports, ADMIN_SIDE, admin_cookie)[0] == 204
+    assert _check(ports, EMPLOYEE_SIDE, bob_cookie)[0] == 204
+    # 一边的 cookie 带到另一边 = 没带
+    assert _check(ports, EMPLOYEE_SIDE, admin_cookie)[0] == 401
+    assert _check(ports, ADMIN_SIDE, bob_cookie)[0] == 401
+    # 把有效的会话值换个名字塞给另一边：签名对，但账号类别不属于那一边
+    assert _check(ports, EMPLOYEE_SIDE, _rename(admin_cookie, EMPLOYEE_SESSION))[0] == 401
+    assert _check(ports, ADMIN_SIDE, _rename(bob_cookie, ADMIN_SESSION))[0] == 401
+    for side, cookie in ((EMPLOYEE_SIDE, _rename(admin_cookie, EMPLOYEE_SESSION)), (ADMIN_SIDE, _rename(bob_cookie, ADMIN_SESSION))):
+        assert _side_raw(ports, side, "GET", "/api/auth/me", cookie=cookie)[0] == 401
+    # 共享口令的会话塞进管理端口的名字：同样不行
+    _, shared, _ = _in(ports, EMPLOYEE_SIDE, None, SHARED_PW)
+    assert _check(ports, ADMIN_SIDE, _rename(shared, ADMIN_SESSION))[0] == 401
+    # 两个 cookie 都带着：各看各的
+    both = f"{admin_cookie}; {bob_cookie}"
+    ids = _ids(ports.env)
+    assert _check(ports, ADMIN_SIDE, both)[1]["X-Nexus-Tenant"] == ids["alice"]
+    assert _check(ports, EMPLOYEE_SIDE, both)[1]["X-Nexus-Tenant"] == ids["bob"]
+    for side, name in ((ADMIN_SIDE, "alice"), (EMPLOYEE_SIDE, "bob")):
+        assert _json_of(_side_raw(ports, side, "GET", "/api/auth/me", cookie=both))["user"]["name"] == name
+
+
+def test_cookie_attributes_are_unchanged_on_the_admin_side(users):
+    s = Stub({**users, "AUTH_TEAM_ADMINS": "alice", "AUTH_BASE_PATH": "/Cockpit/"})
+    try:
+        resp = _in(s, ADMIN_SIDE, "alice")[2]
+        sets = [v for k, v in resp[1] if k.lower() == "set-cookie"]
+        assert sets[0].startswith(ADMIN_SESSION + "=") and "Path=/Cockpit/;" in sets[0] and "HttpOnly" in sets[0]
+        assert "SameSite=Lax" in sets[0] and "Max-Age=2592000" in sets[0]
+        assert sets[1].startswith(ADMIN_VIEW + "=;") and "Max-Age=0" in sets[1]
+    finally:
+        s.stop()
+
+
+def _mint_token(ports, user, scope="write"):
+    """没带端口头登录、发一个设备令牌（端口规则对它不起作用，所以管理员账号也发得出来）。"""
+    _, cookie, _ = _in(ports, None, user)
+    status, _, data = ports.req("POST", "/api/auth/tokens", {"scope": scope}, cookie=cookie)
+    assert status == 201
+    return json.loads(data)["token"]
+
+
+def test_employee_side_verify(ports, users):
+    ids = _ids(users)
+    _, alice_noport, _ = _in(ports, None, "alice")
+    admin_token, bob_token = _mint_token(ports, "alice"), _mint_token(ports, "bob")
+    _, shared, _ = _in(ports, None, None, SHARED_PW)
+    shared_token = json.loads(ports.req("POST", "/api/auth/tokens", {}, cookie=shared)[2])["token"]
+    api = [("X-Original-Method", "GET"), ("X-Original-URI", "/api/core/views/tree")]
+
+    def bearer(side, token, extra=()):
+        return _side_raw(ports, side, "GET", "/api/auth/verify", headers=[("Authorization", f"Bearer {token}"), *api, *extra])
+
+    # 管理员账号的会话（原来的名字）与它名下的设备令牌：401；没有端口头时仍是 v1.9 的 204
+    assert _check(ports, None, alice_noport, "GET", "/api/core/views/tree")[0] == 204
+    assert _check(ports, EMPLOYEE_SIDE, alice_noport, "GET", "/api/core/views/tree")[0] == 401
+    assert bearer(None, admin_token)[0] == 204 and bearer(EMPLOYEE_SIDE, admin_token)[0] == 401
+    # 员工与共享口令身份：与 v1.9 一样
+    _, bob, _ = _in(ports, EMPLOYEE_SIDE, "bob")
+    assert _check(ports, EMPLOYEE_SIDE, bob, "GET", "/api/core/views/tree")[1]["X-Nexus-Tenant"] == ids["bob"]
+    assert _check(ports, EMPLOYEE_SIDE, bob, "GET", "/hive/")[0] == 204
+    status, hdrs = _check(ports, EMPLOYEE_SIDE, shared, "GET", "/hive/")
+    assert status == 204 and "X-Nexus-Tenant" not in hdrs
+    for token, tenant in ((bob_token, ids["bob"]), (shared_token, None)):
+        resp = bearer(EMPLOYEE_SIDE, token)
+        assert resp[0] == 204 and dict(resp[1]).get("X-Nexus-Tenant") == tenant
+    assert _side_raw(ports, EMPLOYEE_SIDE, "GET", "/api/auth/verify", headers=[
+        ("Authorization", f"Bearer {bob_token}"), ("X-Original-Method", "GET"), ("X-Original-URI", "/hive/")])[0] == 401
+    # 看成员 cookie 在员工端口上不读：员工的会话带着别人签的看成员 cookie，还是自己的租户
+    _, alice_view = _start_viewing_no_port(ports, users)
+    both = f"{bob}; {alice_view}"
+    assert _check(ports, EMPLOYEE_SIDE, both, "GET", "/api/core/views/tree")[1]["X-Nexus-Tenant"] == ids["bob"]
+    # 管理员的会话 + 它的看成员 cookie 带到员工端口：401，不是成员的数据
+    assert _check(ports, EMPLOYEE_SIDE, f"{alice_noport}; {alice_view}", "GET", "/api/core/views/tree")[0] == 401
+
+
+def _start_viewing_no_port(ports, users):
+    """没带端口头：alice 登录并看 bob；返回 (会话, 看成员 cookie 的 name=value)。"""
+    _, session, _ = _in(ports, None, "alice")
+    status, h, _ = ports.req("POST", "/api/auth/team/view", {"user": _ids(users)["bob"]}, cookie=session)
+    assert status == 204
+    return session, h["Set-Cookie"].split(";")[0]
+
+
+def test_employee_side_anonymous_report_is_unchanged(tmp_path):
+    s = Stub({"AUTH_PASSWORD": PW})
+    try:
+        report = [("X-Original-Method", "POST"), ("X-Original-URI", "/api/core/agents/start")]
+        for side in (None, EMPLOYEE_SIDE):
+            resp = _side_raw(s, side, "GET", "/api/auth/verify", headers=report)
+            assert resp[0] == 204 and dict(resp[1]).get("X-Nexus-Anonymous") == "1", side
+        # 管理端口：匿名上报一律 401
+        assert _side_raw(s, ADMIN_SIDE, "GET", "/api/auth/verify", headers=report)[0] == 401
+        # 共享口令在管理端口登不进，健康检查也不再提供它
+        assert _in(s, ADMIN_SIDE, None)[0] == 403
+        health = _json_of(_side_raw(s, ADMIN_SIDE, "GET", "/api/auth/health"))
+        assert health == {"status": "ok", "accounts": False, "sharedPassword": False, "anonymousReport": False}
+        assert _json_of(_side_raw(s, EMPLOYEE_SIDE, "GET", "/api/auth/health")) == {
+            "status": "ok", "accounts": False, "sharedPassword": True, "anonymousReport": True}
+        assert _json_of(_side_raw(s, None, "GET", "/api/auth/health")) == _json_of(_side_raw(s, EMPLOYEE_SIDE, "GET", "/api/auth/health"))
+    finally:
+        s.stop()
+
+
+def test_health_on_the_admin_side_with_accounts(ports):
+    admin = _json_of(_side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/health"))
+    assert admin == {"status": "ok", "accounts": True, "sharedPassword": False, "anonymousReport": False}
+    for side in (EMPLOYEE_SIDE, None):
+        assert _json_of(_side_raw(ports, side, "GET", "/api/auth/health")) == {
+            "status": "ok", "accounts": True, "sharedPassword": True, "anonymousReport": False}
+
+
+ADMIN_PAGES = ["/admin/", "/admin/index.html", "/admin", "/admin/?x=1", "/admin/a/b.js", "/admin/%61.js"]
+NOT_ADMIN_PAGES = [
+    "/", "/hive/", "/api/core/views/tree", "/__cockpit/current", "/api/auth/me", "/api/agent/x", "/api/mcp/x", "/login/",
+    "/administrator/", "/Admin/", "/admin.html", "/xadmin/", "/admin%2e/", "",
+    # 网关会改写的写法
+    "/admin/../hive/", "/admin/%2e%2e/api/core/x", "/admin/%2E%2E/hive/", "//admin/", "/admin//x", "/admin/./x", "/admin/..",
+    "/admin\\x", "/admin/%5cx", "/hive/../admin/", "/./admin/", "admin/", "http://127.0.0.1/admin/",
+]
+
+
+def test_admin_side_without_viewing_only_opens_admin_pages(ports, users):
+    ids = _ids(users)
+    _, alice, _ = _in(ports, ADMIN_SIDE, "alice")
+    for uri in ADMIN_PAGES:
+        for method in ("GET", "HEAD"):
+            status, h = _check(ports, ADMIN_SIDE, alice, method, uri)
+            assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["alice"], False), (method, uri)
+        for method in ("POST", "PUT", "DELETE", "PATCH", "OPTIONS", "get"):
+            assert _check(ports, ADMIN_SIDE, alice, method, uri)[0] == 403, (method, uri)
+    for uri in NOT_ADMIN_PAGES:
+        for method in ("GET", "HEAD", "POST"):
+            assert _check(ports, ADMIN_SIDE, alice, method, uri)[0] == 403, (method, uri)
+    # 网关没转方法 / 地址
+    assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/verify", cookie=alice, headers=[("X-Original-URI", "/admin/")])[0] == 403
+    assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/verify", cookie=alice, headers=[("X-Original-Method", "GET")])[0] == 403
+    assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/verify", cookie=alice)[0] == 403
+
+
+def test_admin_side_double_encoded_and_semicolon_paths_stay_admin_pages(ports, users):
+    """解一遍之后仍在 <前缀>admin/ 下、没有点段的写法：nginx 也把它们送到 admin/ 那一段（静态页），这里照 admin 页答。
+    解一遍就出现点段的（%2e%2e、..%2f）在上一条里已经是 403。"""
+    ids = _ids(users)
+    _, alice, _ = _in(ports, ADMIN_SIDE, "alice")
+    for uri in ("/admin/%252e%252e/hive/", "/admin/..;/hive/", "/admin/a%3Fb"):
+        status, h = _check(ports, ADMIN_SIDE, alice, "GET", uri)
+        assert (status, h.get("X-Nexus-Tenant")) == (204, ids["alice"]), uri
+
+
+def test_a_disabled_admin_is_refused_on_the_admin_side(ports, users):
+    _, alice, _ = _in(ports, ADMIN_SIDE, "alice")
+    assert _check(ports, ADMIN_SIDE, alice)[0] == 204
+    assert _cli(users, "disable", "alice").returncode == 0
+    time.sleep(2.6)
+    assert _check(ports, ADMIN_SIDE, alice)[0] == 401
+    assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/team", cookie=alice)[0] in (401, 403)
+    assert _in(ports, ADMIN_SIDE, "alice")[0] == 401
+
+
+def test_admin_side_refuses_any_authorization_header(ports, users):
+    _, alice, _ = _in(ports, ADMIN_SIDE, "alice")
+    _, bob, _ = _in(ports, EMPLOYEE_SIDE, "bob")
+    tokens = [_mint_token(ports, "bob"), _mint_token(ports, "alice"), "hct2.garbage"]
+    time.sleep(0.1)
+    for auth in [f"Bearer {t}" for t in tokens] + ["Basic Zm9vOmJhcg==", "Bearer", ""]:
+        for uri in ("/api/core/views/tree", "/admin/"):
+            h = [("Authorization", auth), ("X-Original-Method", "GET"), ("X-Original-URI", uri)]
+            assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/verify", headers=h)[0] == 401, (auth[:12], uri)
+            # 哪怕同时带着有效的管理端口 cookie
+            assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/verify", cookie=alice, headers=h)[0] == 401, (auth[:12], uri)
+    # 同样的 cookie 不带 Authorization 是通的
+    assert _check(ports, ADMIN_SIDE, alice, "GET", "/admin/")[0] == 204
+
+
+def test_admin_side_has_no_anonymous_and_needs_an_admin_account(ports):
+    assert _check(ports, ADMIN_SIDE, "", "GET", "/admin/")[0] == 401
+    assert _check(ports, ADMIN_SIDE, f"{ADMIN_SESSION}=", "GET", "/admin/")[0] == 401
+    assert _check(ports, ADMIN_SIDE, f"{ADMIN_SESSION}=garbage", "GET", "/admin/")[0] == 401
+    report = [("X-Original-Method", "POST"), ("X-Original-URI", "/api/core/agents/start")]
+    assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/verify", headers=report)[0] == 401
+
+
+def test_admin_side_viewing_follows_v16_and_v17_through_admin_cookies(ports, users):
+    ids = _ids(users)
+    _, session, _ = _in(ports, ADMIN_SIDE, "alice")
+    resp = _side_raw(ports, ADMIN_SIDE, "POST", "/api/auth/team/view", {"user": ids["bob"]}, cookie=session)
+    assert resp[0] == 204 and _cookie_names(resp) == [ADMIN_VIEW]
+    both = f"{session}; {next(v for k, v in resp[1] if k.lower() == 'set-cookie').split(';')[0]}"
+    status, h = _check(ports, ADMIN_SIDE, both, "GET", "/api/core/views/tree")
+    assert (status, h["X-Nexus-Tenant"], h["X-Nexus-Scope"]) == (204, ids["bob"], "read")
+    for method, uri in MEMBER_SETTINGS_WRITES:
+        status, h = _check(ports, ADMIN_SIDE, both, method, uri)
+        assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["bob"], False), (method, uri)
+    for method, uri in [("POST", "/api/core/activity/settings"), ("PUT", "/api/core/planner/partitions"), ("POST", "/api/core/x"),
+                        ("GET", "/api/agent/x"), ("PUT", "//api/core/activity/settings"), ("GET", "/api/core/%2e%2e/hive/"),
+                        ("GET", "//api/core/x"), ("POST", "/admin/")]:
+        assert _check(ports, ADMIN_SIDE, both, method, uri)[0] == 403, (method, uri)
+    assert _check(ports, ADMIN_SIDE, both, "GET", "/hive/")[1]["X-Nexus-Tenant"] == ids["bob"]
+    # 员工端口的看成员名字在管理端口上不读：只有会话，没有看成员 → 只放 admin/ 页
+    fake = f"{session}; {EMPLOYEE_SESSION}_view={both.split('=', 2)[2]}"
+    assert _check(ports, ADMIN_SIDE, fake, "GET", "/api/core/views/tree")[0] == 403
+    # 看成员 cookie 是管理端口的：员工端口上不认，哪怕管理员会话是借来的
+    assert _check(ports, EMPLOYEE_SIDE, both, "GET", "/api/core/views/tree")[0] == 401
+    # 不看了
+    resp = _side_raw(ports, ADMIN_SIDE, "POST", "/api/auth/team/view", {}, cookie=both)
+    assert resp[0] == 204 and _cookie_names(resp) == [ADMIN_VIEW] and "Max-Age=0" in dict(resp[1])["Set-Cookie"]
+
+
+def test_admin_side_with_a_base_path(users):
+    s = Stub({**users, "AUTH_TEAM_ADMINS": "alice", "AUTH_BASE_PATH": "/Cockpit/"})
+    try:
+        ids = _ids(users)
+        _, alice, _ = _in(s, ADMIN_SIDE, "alice")
+        for uri in ("/Cockpit/admin/", "/Cockpit/admin", "/Cockpit/admin/index.html"):
+            assert _check(s, ADMIN_SIDE, alice, "GET", uri)[1]["X-Nexus-Tenant"] == ids["alice"], uri
+        for uri in ("/admin/", "/Cockpit/", "/Cockpit/hive/", "/Cockpit/api/core/views/tree", "/Cockpit//admin/",
+                    "/Cockpit/admin/../hive/", "/Cockpit/admin/%2e%2e/api/core/x", "//Cockpit/admin/", "/Cockpitadmin/"):
+            assert _check(s, ADMIN_SIDE, alice, "GET", uri)[0] == 403, uri
+        assert _check(s, ADMIN_SIDE, alice, "POST", "/Cockpit/admin/")[0] == 403
+        resp = _side_raw(s, ADMIN_SIDE, "POST", "/api/auth/team/view", {"user": ids["bob"]}, cookie=alice)
+        both = f"{alice}; {next(v for k, v in resp[1] if k.lower() == 'set-cookie').split(';')[0]}"
+        assert "Path=/Cockpit/" in dict(resp[1])["Set-Cookie"]
+        assert _check(s, ADMIN_SIDE, both, "GET", "/Cockpit/api/core/views/tree")[1]["X-Nexus-Tenant"] == ids["bob"]
+        assert _check(s, ADMIN_SIDE, both, "PUT", "/Cockpit/api/core/activity/settings")[1]["X-Nexus-Tenant"] == ids["bob"]
+        assert _check(s, ADMIN_SIDE, both, "POST", "/Cockpit/api/core/activity/settings")[0] == 403
+        assert _check(s, ADMIN_SIDE, both, "PUT", "/api/core/activity/settings")[0] == 403
+    finally:
+        s.stop()
+
+
+TEAM_PATHS_ALL = ["/api/auth/team", "/api/auth/team/view", "/api/auth/team/accounts", "/api/auth/team/accounts/disable",
+                  "/api/auth/team/accounts/enable", "/api/auth/team/accounts/password"]
+TOKEN_PATHS_ALL = ["/api/auth/tokens", "/api/auth/tokens/revoke"]
+EVERY_METHOD = ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD")
+
+
+def test_endpoints_missing_on_the_other_side_are_404_before_any_auth(ports, users):
+    _, admin_cookie, _ = _in(ports, ADMIN_SIDE, "alice")
+    _, legacy_admin, _ = _in(ports, None, "alice")
+    _, bob, _ = _in(ports, EMPLOYEE_SIDE, "bob")
+    # 员工端口：team… 全是 404，不管有没有 cookie、是哪个名字、什么方法、什么体
+    for cookie in ("", admin_cookie, legacy_admin, _rename(admin_cookie, EMPLOYEE_SESSION), bob, f"{EMPLOYEE_SESSION}=junk"):
+        for path in TEAM_PATHS_ALL:
+            for method in EVERY_METHOD:
+                resp = _side_raw(ports, EMPLOYEE_SIDE, method, path, {"user": "x"} if method in ("POST", "PUT", "PATCH") else None, cookie=cookie)
+                assert resp[0] == 404, (path, method, cookie[:16])
+                if method != "HEAD":
+                    assert _json_of(resp) == NOT_FOUND[1], (path, method)
+    # 管理端口：令牌的两个端点是 404
+    for cookie in ("", admin_cookie, bob, f"{ADMIN_SESSION}=junk"):
+        for path in TOKEN_PATHS_ALL:
+            for method in EVERY_METHOD:
+                resp = _side_raw(ports, ADMIN_SIDE, method, path, {"scope": "read"} if method == "POST" else None, cookie=cookie)
+                assert resp[0] == 404, (path, method, cookie[:16])
+                if method != "HEAD":
+                    assert _json_of(resp) == NOT_FOUND[1], (path, method)
+    # 垃圾体 / 超长体也是 404，不是 400 / 413（404 先于读体）
+    c = http.client.HTTPConnection("127.0.0.1", ports.port, timeout=10)
+    c.request("POST", "/api/auth/team/accounts", body=b"x" * 9000, headers={PORT_HEADER: "employee", "Content-Type": "text/plain"})
+    assert c.getresponse().status == 404
+    c.close()
+    # 另一边照常有：管理端口的 team、员工端口的 tokens（别的细节另有测试）
+    assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/team", cookie=admin_cookie)[0] == 200
+    assert _side_raw(ports, EMPLOYEE_SIDE, "GET", "/api/auth/tokens", cookie=bob)[0] == 200
+    assert _side_raw(ports, EMPLOYEE_SIDE, "POST", "/api/auth/tokens", {"scope": "read"}, cookie=bob)[0] == 201
+    # 没有端口头：两个都还在（v1.9）
+    assert _side_raw(ports, None, "GET", "/api/auth/team", cookie=legacy_admin)[0] == 200
+    assert _side_raw(ports, None, "GET", "/api/auth/tokens", cookie=legacy_admin)[0] == 200
+
+
+def test_shared_endpoints_exist_on_both_sides_and_401_without_a_login(ports):
+    for side in (ADMIN_SIDE, EMPLOYEE_SIDE):
+        assert _side_raw(ports, side, "GET", "/api/auth/me")[0] == 401
+        assert _side_raw(ports, side, "POST", "/api/auth/password", {"old": "x", "new": "y"})[0] == 401
+        assert _side_raw(ports, side, "POST", "/api/auth/logout")[0] == 204
+        assert _side_raw(ports, side, "GET", "/api/auth/health")[0] == 200
+    # 管理端口 team 没登录：401（存在，只是没登录）
+    assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/team")[0] == 401
+    # 还没提到的路径仍是 v1.9 的 404（无体）
+    assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/nothing")[::2] == (404, b"")
+
+
+def test_me_has_port_only_in_the_200_answer(ports, users):
+    ids = _ids(users)
+    _, alice, _ = _in(ports, ADMIN_SIDE, "alice")
+    _, bob, _ = _in(ports, EMPLOYEE_SIDE, "bob")
+    _, shared, _ = _in(ports, EMPLOYEE_SIDE, None, SHARED_PW)
+    assert _json_of(_side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/me", cookie=alice)) == {
+        "ok": True, "user": {"id": ids["alice"], "name": "alice"}, "port": "admin"}
+    assert _json_of(_side_raw(ports, EMPLOYEE_SIDE, "GET", "/api/auth/me", cookie=bob)) == {
+        "ok": True, "user": {"id": ids["bob"], "name": "bob"}, "port": "employee"}
+    assert _json_of(_side_raw(ports, EMPLOYEE_SIDE, "GET", "/api/auth/me", cookie=shared)) == {
+        "ok": True, "user": {"id": "u_local", "name": "local"}, "port": "employee"}
+    for side in (ADMIN_SIDE, EMPLOYEE_SIDE):
+        assert _json_of(_side_raw(ports, side, "GET", "/api/auth/me")) == {"ok": False, "error": "not_logged_in"}
+    # 没有端口头：与 v1.9 逐字节相同
+    _, legacy, _ = _in(ports, None, "bob")
+    assert _side_raw(ports, None, "GET", "/api/auth/me", cookie=legacy)[2] == b'{"ok":true,"user":{"id":"%s","name":"bob"}}' % ids["bob"].encode()
+    # 管理端口看着成员时：viewing 照旧；员工端口永远没有
+    resp = _side_raw(ports, ADMIN_SIDE, "POST", "/api/auth/team/view", {"user": ids["bob"]}, cookie=alice)
+    both = f"{alice}; {next(v for k, v in resp[1] if k.lower() == 'set-cookie').split(';')[0]}"
+    me = _json_of(_side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/me", cookie=both))
+    assert me["viewing"] == {"id": ids["bob"], "name": "bob"} and me["user"]["name"] == "alice" and me["port"] == "admin"
+    assert "viewing" not in _json_of(_side_raw(ports, EMPLOYEE_SIDE, "GET", "/api/auth/me", cookie=f"{bob}; {both.split('; ')[1]}"))
+
+
+def test_logout_clears_only_its_own_side(ports):
+    admin_cookie = _in(ports, ADMIN_SIDE, "alice")[1]
+    bob = _in(ports, EMPLOYEE_SIDE, "bob")[1]
+    out = _side_raw(ports, ADMIN_SIDE, "POST", "/api/auth/logout", cookie=f"{admin_cookie}; {bob}")
+    assert out[0] == 204 and _cookie_names(out) == [ADMIN_SESSION, ADMIN_VIEW]
+    assert all("Max-Age=0" in v for k, v in out[1] if k.lower() == "set-cookie")
+    out = _side_raw(ports, EMPLOYEE_SIDE, "POST", "/api/auth/logout", cookie=f"{admin_cookie}; {bob}")
+    assert out[0] == 204 and _cookie_names(out) == [EMPLOYEE_SESSION] and "Max-Age=0" in dict(out[1])["Set-Cookie"]
+    out = _side_raw(ports, None, "POST", "/api/auth/logout")
+    assert _cookie_names(out) == [EMPLOYEE_SESSION, EMPLOYEE_SESSION + "_view"]
+
+
+def test_own_password_change_works_on_the_side_it_belongs_to(ports):
+    alice = _in(ports, ADMIN_SIDE, "alice")[1]
+    bob = _in(ports, EMPLOYEE_SIDE, "bob")[1]
+    shared = _in(ports, EMPLOYEE_SIDE, None, SHARED_PW)[1]
+    body = {"old": PW, "new": "brand-new-pass-1"}
+    # 借名字的会话：不属于这一边，当没登录
+    assert _side_raw(ports, ADMIN_SIDE, "POST", "/api/auth/password", body, cookie=_rename(bob, ADMIN_SESSION))[0] == 401
+    assert _side_raw(ports, EMPLOYEE_SIDE, "POST", "/api/auth/password", body, cookie=_rename(alice, EMPLOYEE_SESSION))[0] == 401
+    assert _side_raw(ports, EMPLOYEE_SIDE, "POST", "/api/auth/password", body, cookie=shared)[0] == 403  # no_account，照旧
+    out = _side_raw(ports, ADMIN_SIDE, "POST", "/api/auth/password", body, cookie=alice)
+    assert out[0] == 204 and _cookie_names(out) == [ADMIN_SESSION, ADMIN_VIEW]
+    out = _side_raw(ports, EMPLOYEE_SIDE, "POST", "/api/auth/password", body, cookie=bob)
+    assert out[0] == 204 and _cookie_names(out) == [EMPLOYEE_SESSION]
+    assert _in(ports, ADMIN_SIDE, "alice", "brand-new-pass-1")[0] == 204
+    assert _in(ports, EMPLOYEE_SIDE, "bob", "brand-new-pass-1")[0] == 204
+
+
+def test_flagged_admin_on_the_admin_side(ports, users):
+    assert _cli(users, "passwd", "alice", "--must-change").returncode == 0
+    time.sleep(2.6)
+    status, cookie, _ = _in(ports, ADMIN_SIDE, "alice")
+    assert status == 204 and cookie.startswith(ADMIN_SESSION + "=")
+    assert _check(ports, ADMIN_SIDE, cookie, "GET", "/admin/")[0] == 401
+    resp = _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/team", cookie=cookie)
+    assert (resp[0], _json_of(resp)) == (403, {"ok": False, "error": "password_change_required"})
+    assert _json_of(_side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/me", cookie=cookie))["mustChangePassword"] is True
+    out = _side_raw(ports, ADMIN_SIDE, "POST", "/api/auth/password", {"old": PW, "new": "brand-new-pass-1"}, cookie=cookie)
+    assert out[0] == 204 and _cookie_names(out) == [ADMIN_SESSION, ADMIN_VIEW]
+    cookie = _in(ports, ADMIN_SIDE, "alice", "brand-new-pass-1")[1]
+    assert _check(ports, ADMIN_SIDE, cookie, "GET", "/admin/")[0] == 204
+    assert _side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/team", cookie=cookie)[0] == 200
+    assert "mustChangePassword" not in _json_of(_side_raw(ports, ADMIN_SIDE, "GET", "/api/auth/me", cookie=cookie))
+
+
+def test_account_removed_from_team_admins_changes_side_after_restart(users):
+    env = {**users, "AUTH_TEAM_ADMINS": "alice"}
+    first = Stub(env)
+    try:
+        admin_cookie = _in(first, ADMIN_SIDE, "alice")[1]
+        assert _check(first, ADMIN_SIDE, admin_cookie, "GET", "/admin/")[0] == 204
+    finally:
+        first.stop()
+    second = Stub({**users, "AUTH_TEAM_ADMINS": "nobody"})  # 同一个账号文件、同一把密钥，alice 不再是管理员
+    try:
+        assert _check(second, ADMIN_SIDE, admin_cookie, "GET", "/admin/")[0] == 401
+        assert _side_raw(second, ADMIN_SIDE, "GET", "/api/auth/me", cookie=admin_cookie)[0] == 401
+        assert _in(second, ADMIN_SIDE, "alice")[0] == 403
+        status, cookie, _ = _in(second, EMPLOYEE_SIDE, "alice")
+        assert status == 204 and _check(second, EMPLOYEE_SIDE, cookie, "GET", "/hive/")[0] == 204
+    finally:
+        second.stop()
+
+
+def test_without_team_admins_nobody_can_log_in_on_the_admin_port(stub):
+    for user in ("alice", "bob"):
+        assert _in(stub, ADMIN_SIDE, user)[0] == 403
+        assert _in(stub, EMPLOYEE_SIDE, user)[0] == 204

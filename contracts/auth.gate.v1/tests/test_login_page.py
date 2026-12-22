@@ -29,6 +29,8 @@ class Fake:
         self.calls: list[tuple[str, str, dict | None]] = []
         self.password_reply: tuple[int, str] | None = None
         self.login_status = 204
+        self.login_body: dict | None = None
+        self.shared = False
 
     def handle(self, route) -> None:
         req = route.request
@@ -36,8 +38,10 @@ class Fake:
         body = json.loads(req.post_data) if req.post_data else None
         self.calls.append((req.method, path, body))
         if path == "health":
-            return self._json(route, 200, {"status": "ok", "accounts": True, "sharedPassword": False})
+            return self._json(route, 200, {"status": "ok", "accounts": True, "sharedPassword": self.shared})
         if path == "login":
+            if self.login_body is not None:
+                return self._json(route, self.login_status, self.login_body)
             if self.login_status != 204:
                 return route.fulfill(status=self.login_status)
             self.session = True
@@ -177,4 +181,70 @@ def test_a_failed_login_after_the_change_goes_back_to_the_login_form(browser, si
     pg.wait_for_function("() => !document.querySelector('#error').hidden")
     assert pg.is_hidden("#change-form") and pg.is_visible("#login-form")
     assert fake.posts("password") == [{"old": "first-pass-1", "new": "second-pass-2"}]
+    pg.close()
+
+
+@pytest.mark.parametrize("user, error, port, line", [
+    ("alice", "admin_account", 8831, "alice 是管理员账号，请到管理端口登录：{origin}:8831/admin/"),
+    ("alice", "admin_account", None, "alice 是管理员账号，请到管理端口登录"),
+    ("bob", "employee_account", 8080, "bob 是员工账号，请到员工端口登录：{origin}:8080/"),
+    ("bob", "employee_account", None, "bob 是员工账号，请到员工端口登录"),
+    ("", "employee_account", 8080, "共享口令不能登录管理端口，请到员工端口登录：{origin}:8080/"),
+    ("", "employee_account", None, "共享口令不能登录管理端口，请到员工端口登录"),
+])
+def test_wrong_port_login_is_one_line_with_the_address_when_the_port_is_known(browser, site, user, error, port, line) -> None:
+    fake = Fake(flagged=False)
+    fake.login_status, fake.login_body = 403, {"ok": False, "error": error, "port": port}
+    fake.shared = not user  # 共享口令的那一行：老网关 / 单端口时登录页提供它
+    pg = open_login(browser, site, fake)
+    pg.wait_for_function("() => !document.querySelector('#username-row').hidden")
+    pg.fill("#username", user)
+    pg.fill("#password", "first-pass-1")
+    pg.click("#submit")
+    pg.wait_for_function("() => !document.querySelector('#error').hidden")
+    host = site.rsplit(":", 1)[0]  # http://127.0.0.1
+    assert pg.inner_text("#error") == line.format(origin=host)
+    assert pg.url.endswith("next=/hive/")
+    pg.close()
+
+
+@pytest.mark.parametrize("port", ["8831", "<img src=x onerror=alert(1)>", 8831.5, 0, 70000, True, [8831], {"a": 1}])
+def test_wrong_port_address_needs_an_integer_port_and_is_inserted_as_text(browser, site, port) -> None:
+    fake = Fake(flagged=False)
+    fake.login_status, fake.login_body = 403, {"ok": False, "error": "admin_account", "port": port}
+    pg = open_login(browser, site, fake)
+    pg.wait_for_function("() => !document.querySelector('#username-row').hidden")
+    pg.fill("#username", "<b>alice</b>")
+    pg.fill("#password", "first-pass-1")
+    pg.click("#submit")
+    pg.wait_for_function("() => !document.querySelector('#error').hidden")
+    assert pg.inner_text("#error") == "<b>alice</b> 是管理员账号，请到管理端口登录"  # 没有整数端口：不带地址；名字原样当文本
+    assert pg.locator("#error *").count() == 0
+    pg.close()
+
+
+def test_address_is_text_not_markup(browser, site) -> None:
+    fake = Fake(flagged=False)
+    fake.login_status, fake.login_body = 403, {"ok": False, "error": "admin_account", "port": 8831}
+    pg = open_login(browser, site, fake)
+    pg.wait_for_function("() => !document.querySelector('#username-row').hidden")
+    pg.fill("#username", "<i>alice</i>")
+    pg.fill("#password", "first-pass-1")
+    pg.click("#submit")
+    pg.wait_for_function("() => !document.querySelector('#error').hidden")
+    assert pg.locator("#error *").count() == 0 and "<i>alice</i> 是管理员账号" in pg.inner_text("#error")
+    assert pg.inner_text("#error").endswith(":8831/admin/")
+    pg.close()
+
+
+def test_unknown_403_keeps_the_generic_line(browser, site) -> None:
+    fake = Fake(flagged=False)
+    fake.login_status, fake.login_body = 403, {"ok": False, "error": "something_else", "port": 8831}
+    pg = open_login(browser, site, fake)
+    pg.wait_for_function("() => !document.querySelector('#username-row').hidden")
+    pg.fill("#username", "alice")
+    pg.fill("#password", "first-pass-1")
+    pg.click("#submit")
+    pg.wait_for_function("() => !document.querySelector('#error').hidden")
+    assert pg.inner_text("#error") == "登录失败，请稍后重试。"
     pg.close()
