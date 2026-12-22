@@ -5098,6 +5098,44 @@ v2.13「窗口 ↔ 代理会话」的「归一化」对**窗口标题**（给了
 - 补发的旧 `phase` / `usage` 的 `at`：本来就没有「太旧」的下限（只有超前 300 秒的上限；早于运行起点的钳到起点），按时间顺序补发的记录都收，不改。
 - 既有字段、响应形状、错误码一个不改；不新增集合。
 
+## v0.6：私人文件夹——员工申请、管理员批准，只报用量（v2.66，追加式）
+
+仓主 2026-12-22：「管理员批准，看完整路径」「私人文件夹只报用量……即可」「员工刻意隐瞒就从用量上看出来」。员工把自己电脑上的某个文件夹申请成私人文件夹，管理员看着完整路径逐个批准或拒绝；批准了的文件夹里的活不上报，只报用了多少 token。线上协议（适配器的义务）见 `contracts/agent.lane.v1`「私人文件夹」；页面见 `contracts/hive.stage.v1`「三十七」6、「三十八」11。
+
+### 谁是管理员（规范性）
+
+网关在每个转给本服务的请求上带 `X-Nexus-Port`（`contracts/gateway.v1` 第十三节；`admin` = 这个请求从管理端口进来）。能带着 `admin` 到达本服务的，只有认证服务放行的「管理员正在看这个成员」的请求（`contracts/auth.gate.v1`）。本节说「只在管理端口」的写入：头不是 `admin` 一律 `403`。说「只在员工一边」的写入：头是 `admin` 一律 `403`。这个头与 `X-Nexus-Tenant` 同样只信网关；单端口的组装里它恒不存在，所以那里批准不了任何文件夹。
+
+### 文件夹清单 `agents/private-folders`
+
+一个租户（员工）一份开关加一张清单。集合 `agent_private_folder_switches`（`{user, allowed, changedAt}`，没有记录 = `allowed: false`）、`agent_private_folders`。
+
+- `GET /api/core/agents/private-folders` → `200 {"allowed": <布尔>, "folders": [...]}`，按 `requestedAt` 先后。每项 `{"id", "path", "clientKey", "status", "requestedAt", "decidedAt"}`；`status` 是 `pending` / `approved` / `rejected` / `withdrawn`；`decidedAt` 没决定过为 `null`。
+- **一个文件夹算数**，当且仅当 `allowed` 为真且它的 `status` 是 `approved`。
+- `POST /api/core/agents/private-folders`，体 `{"path", "clientKey"}`——员工申请，**只在员工一边**：
+  - `allowed` 为假 → `403`；
+  - `path`：1–1024 个码点，那台机器上的绝对路径（以 `/` 开头，或盘符加 `:\`、`:/`，或 `\\` 开头的网络路径）；去掉末尾的分隔符（只剩根时留着）；含控制字符、双向控制符、行分隔符 → `422`；
+  - `clientKey`：1–128 个码点，这台机器的不透明 id（与「私人用量」里用的是同一个）；
+  - 同一个 `(clientKey, path)` 已经有：`pending` / `approved` 的原样回 `200`；`rejected` / `withdrawn` 的回到 `pending`（`requestedAt` 更新、`decidedAt` 清空）回 `200`；没有的新建回 `201`。响应体是那一项；
+  - 一个租户不是 `withdrawn` 的最多 50 项，超了 `422`。
+- `POST /api/core/agents/private-folders/withdraw`，体 `{"id"}`——员工撤回，**只在员工一边**：变成 `withdrawn`，回 `200` 那一项；不认识的 `id` `404`。
+- `POST /api/core/agents/private-folders/decision`，体 `{"id", "decision": "approved" | "rejected"}`——**只在管理端口**：`pending` / `approved` / `rejected` 的改成所给的值、`decidedAt` 记当下，回 `200` 那一项（同一个决定再来一次结果相同）；`withdrawn` 的 `409`；不认识的 `id` `404`。
+- `PUT /api/core/agents/private-folders/allowed`，体 `{"allowed": <严格布尔>}`——**只在管理端口**：回 `200 {"allowed"}`。关掉不动清单，只是清单里的都不再算数。
+- 体里多余的字段一律 `422`。读要 `read` 范围，写要 `write` 范围（`report` 范围与不带凭据都是 `403`，见 `app/scope.py`）。
+
+### 私人用量 `agents/private-usage`
+
+- `POST /api/core/agents/private-usage`，体 `{"date", "clientKey", "tokens"}`：`date` 是上报方本地的日历日（`YYYY-MM-DD`，最近 31 天内、不晚于明天）；`tokens` 四个数同 v2.63 的用量，缺省全 0，是这个 `(date, clientKey)` 当天到现在的**累计值**，服务端每个数留历来最大值。**只在员工一边**。
+  - 只在这个租户此刻有算数的文件夹、且其中至少一个的 `clientKey` 与体里的相同时才收，否则 `403`；
+  - 一个租户最多 20 个不同的 `clientKey`，超了 `422`；
+  - 响应 `200 {"date", "tokens"}`：`tokens` 是该租户当天所有 `clientKey` 的合计。
+- `GET /api/core/agents/private-usage?from=&to=` → `200 {"tokens", "days": [{"date", "tokens"}]}`：区间合计与按天明细；缺省都是今天（UTC），区间最多 92 天。
+- 集合 `agent_private_usage`。不和运行、项目、时间线对账：私人文件夹里干了什么，本服务一概不知道，只有这几个数。
+
+### 导出、导入与清空
+
+三个集合都随 `export` / `import` / 清空走，办法同其它按租户的集合。
+
 ## 变更记录
 
 见 `module_docs/contract-changelog.md`（从本文件拆出，只记历史不含规范）。
