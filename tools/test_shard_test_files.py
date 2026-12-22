@@ -39,6 +39,6 @@ def test_the_real_hive_page_tests_split_four_ways_without_an_empty_or_lopsided_s
 def test_command_line_prints_one_shard_and_refuses_an_empty_one(tmp_path):
     d = _files(tmp_path, {"test_a.py": 2, "test_b.py": 1})
     run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), str(d), *a], capture_output=True, text=True)  # noqa: E731
-    assert (run("1", "2").stdout.split(), run("2", "2").stdout.split()) == (["test_a.py"], ["test_b.py"])
+    assert (run("1", "2").stdout.split(), run("2", "2").stdout.split()) == ([str(d / "test_a.py")], [str(d / "test_b.py")])   # 带上给的目录
     assert run("3", "3").returncode == 1 and run("3", "3").stdout == ""   # 空块：不许悄悄变成「全跑」
     assert run("0", "2").returncode == 2 and run("3", "2").returncode == 2
