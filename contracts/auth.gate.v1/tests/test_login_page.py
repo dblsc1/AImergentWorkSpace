@@ -1,6 +1,6 @@
 """登录页（stub/web/index.html + login.js）的改密码表单：真浏览器打开静态文件，auth 的接口全部在浏览器侧桩掉。
 
-没装 playwright 时整份跳过；CI 里与 test_team_page.py 在同一个 job 跑。
+没装 playwright 时整份跳过；CI 里与 test_admin_page.py 在同一个 job 跑。
 路由一律用 re.compile：CI 的 Playwright 1.49 里 glob 词尾的 ** 不跨 "/" 与 "?"。
 """
 

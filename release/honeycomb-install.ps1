@@ -9,7 +9,8 @@
 # 与 honeycomb-install.sh 做同样的事：放下本版 compose；第一次装生成 .env（随机口令，
 # 打印一次）；再次运行保留 .env 与数据、只换镜像（升级）；拉镜像、起服务。
 #
-# 环境变量（都可不设）：HONEYCOMB_DIR（缺省 .\honeycomb）、HONEYCOMB_BIND（缺省 127.0.0.1:8800）
+# 环境变量（都可不设）：HONEYCOMB_DIR（缺省 .\honeycomb）、HONEYCOMB_BIND（缺省 127.0.0.1:8800）、
+# HONEYCOMB_ADMIN_BIND（管理端口，缺省 127.0.0.1:8831；本机已有容器占着就依次 8832、8833……，定下后写进 .env）
 $ErrorActionPreference = 'Stop'
 
 $Tag = '__TAG__'
@@ -114,6 +115,22 @@ if (-not (Test-Path '.env')) {
   $project = if ($env:HONEYCOMB_PROJECT) { $env:HONEYCOMB_PROJECT } else { 'honeycomb' }
   $old = [System.IO.File]::ReadAllText((Join-Path (Get-Location) '.env'))
   $add = "# compose 项目名（容器、数据卷的前缀）。别改：改了等于换成一份新的空数据。`nHONEYCOMB_PROJECT=$project`n"
+  if ($old -and -not $old.EndsWith("`n")) { $add = "`n" + $add }
+  [System.IO.File]::AppendAllText((Join-Path (Get-Location) '.env'), $add, (New-Object System.Text.UTF8Encoding($false)))
+}
+# 管理端口（gateway.v1 第十三节）：.env 里没有就定一个写进去——第一次装，或从没有管理端口的版本升级。
+# 没指定时从 8831 起找一个本机容器还没占的：同一台机器的另一份 HoneyComb 多半占着 8831，撞了网关起不来，整站打不开。
+if (-not (Select-String -Path '.env' -Pattern '^HONEYCOMB_ADMIN_BIND=' -Quiet)) {
+  $adminBind = $env:HONEYCOMB_ADMIN_BIND
+  if (-not $adminBind) {
+    $used = (Invoke-Native { docker ps --format '{{.Ports}}' }) -join "`n"
+    if ($LASTEXITCODE -ne 0) { Die '查不了 docker 容器列表。' }
+    $p = 8831
+    while ($used -match ":${p}->") { $p++ }
+    $adminBind = "127.0.0.1:$p"
+  }
+  $old = [System.IO.File]::ReadAllText((Join-Path (Get-Location) '.env'))
+  $add = "# 管理端口（管理员的 /admin/ 页）。只本机能访问。`nHONEYCOMB_ADMIN_BIND=$adminBind`n"
   if ($old -and -not $old.EndsWith("`n")) { $add = "`n" + $add }
   [System.IO.File]::AppendAllText((Join-Path (Get-Location) '.env'), $add, (New-Object System.Text.UTF8Encoding($false)))
 }

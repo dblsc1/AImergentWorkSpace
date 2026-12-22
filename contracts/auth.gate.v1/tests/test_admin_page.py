@@ -1,4 +1,4 @@
-"""团队页（stub/team/index.html）的账号区：真浏览器打开静态文件，auth 的接口全部在浏览器侧桩掉。
+"""管理页（stub/admin/index.html，原「团队」页）的账号区：真浏览器打开静态文件，auth 的接口全部在浏览器侧桩掉。
 
 没装 playwright 时整份跳过（安装器那一组只装了 pytest）；CI 里由「assistant 页面测试」那个 job 跑。
 路由一律用 re.compile：CI 的 Playwright 1.49 里 glob 词尾的 ** 不跨 "/" 与 "?"。
@@ -28,6 +28,7 @@ class Fake:
         self.members = [{"id": "u_b", "name": "bob", "disabled": False}, {"id": "u_c", "name": "carol", "disabled": True}]
         self.calls: list[tuple[str, str, dict | None]] = []
         self.fail: tuple[int, str] | None = None
+        self.viewing: dict | None = None
 
     def handle(self, route) -> None:
         req = route.request
@@ -35,8 +36,10 @@ class Fake:
         body = json.loads(req.post_data) if req.post_data else None
         self.calls.append((req.method, path, body))
         if req.method == "GET" and path == "team":
-            return self._json(route, 200, {"ok": True, "members": self.members, "viewing": None})
+            return self._json(route, 200, {"ok": True, "members": self.members, "viewing": self.viewing})
         if path == "team/view":
+            who = next((m for m in self.members if m["id"] == (body or {}).get("user")), None)
+            self.viewing = {"id": who["id"], "name": who["name"]} if who else None
             return route.fulfill(status=204)
         if self.fail:
             return self._json(route, self.fail[0], {"ok": False, "error": self.fail[1]})
@@ -83,7 +86,7 @@ def page(browser, site):
     pg.route(re.compile(r".*/hive/.*"), lambda r: r.fulfill(status=200, content_type="text/html", body="hive"))
     pg.route(re.compile(r".*/login/$"), lambda r: r.fulfill(status=200, content_type="text/html", body="login"))
     pg.fake = fake  # type: ignore[attr-defined]
-    pg.goto(site + "/team/index.html")
+    pg.goto(site + "/admin/index.html")
     pg.wait_for_selector("#accounts:not([hidden])")
     pg.click("#accounts summary")
     yield pg
@@ -107,10 +110,14 @@ def test_rows_show_name_disabled_text_and_buttons_and_member_buttons_still_work(
     assert rows.nth(0).locator("button").all_inner_texts() == ["停用", "重设密码", "确定"]
     assert rows.nth(1).locator(".off").inner_text() == "已停用" and rows.nth(1).locator("button").first.inner_text() == "启用"
     assert rows.nth(0).locator(".off").count() == 0
-    assert page.locator("#buttons button").all_inner_texts() == ["我的蜂巢", "bob", "carol"]
+    assert page.locator("#buttons button").all_inner_texts() == ["bob", "carol", "不看了"]  # 管理员自己没有蜂巢
+    assert page.locator("#frame").is_hidden()  # 没在看谁：不显示 iframe
     page.click("#buttons button:has-text('carol')")  # 被停用的成员照样能看
-    page.wait_for_function("() => document.querySelector('#buttons button.on') && document.querySelector('#buttons button.on').textContent === '我的蜂巢'")
-    assert {"user": "u_c"} in page.fake.posts("team/view")
+    page.wait_for_function("() => document.querySelector('#buttons button.on') && document.querySelector('#buttons button.on').textContent === 'carol'")
+    assert {"user": "u_c"} in page.fake.posts("team/view") and page.locator("#frame").is_visible()
+    page.click("#buttons button:has-text('不看了')")
+    page.wait_for_function("() => document.querySelector('#frame').hidden")
+    assert page.fake.posts("team/view")[-1] == {} and page.locator("#buttons button.on").count() == 0
 
 
 def test_create_account_posts_name_and_password_clears_the_password_and_rereads(page) -> None:

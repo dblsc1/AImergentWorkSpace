@@ -229,6 +229,27 @@ def test_every_proxy_location_sets_tenant_scope_and_anonymous_headers(out, tmp_p
         assert "Upgrade" not in tpl and "upgrade" not in tpl.replace("Upgrade-Insecure", "")
 
 
+def test_generated_assembly_is_single_port_and_never_sends_the_port_header(out):
+    """gateway.v1 第十三节：生成的组装只有 80。端口标记恒为空（空值的头 nginx 不转发），每条转发都把客户端自带的清掉：
+    include gate.inc 的靠它那一行，别的各自写明。"""
+    import re
+
+    _, compose, nginx = out
+    gen = _render(nginx)
+    assert "listen 81" not in gen and "admin/" not in gen
+    assert 'map $server_port $honeycomb_port { default ""; }' in gen and gen.count("$honeycomb_port {") == 1
+    cleared = ('proxy_set_header X-Nexus-Port "";', "proxy_set_header X-Nexus-Port $honeycomb_port;",
+               "include /etc/nginx/honeycomb/gate.inc;")
+    blocks = re.split(r"(?m)^(?=    location )", gen)[1:]
+    proxied = [b for b in blocks if "proxy_pass" in b]
+    assert len(proxied) >= 4
+    for block in proxied:
+        assert sum(mark in block for mark in cleared) == 1, block.splitlines()[0]
+    for head in ("= /__auth_verify", "/api/auth/"):
+        assert 'proxy_set_header X-Nexus-Port "";' in _location(nginx, head), head
+    assert len(compose["services"]["web"]["ports"]) == 1
+
+
 def test_auth_upstream_and_extra_routes_are_replaceable(out):
     _, compose, nginx = out
     web = compose["services"]["web"]

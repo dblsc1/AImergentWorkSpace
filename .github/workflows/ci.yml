@@ -271,9 +271,9 @@ jobs:
       - name: 待批准页 + 自动记录页（modules/assistant：聊天、待确认建议、检测设置、分类规则）
         # 单独一次 pytest（两套 conftest 各管各的）。
         run: python -m pytest ../../../../assistant/code/frontend/tests -q -rs
-      - name: 团队页的账号区与登录页的改密码表单（contracts/auth.gate.v1/stub/team、stub/web）
+      - name: 管理页的账号区与登录页的改密码表单（contracts/auth.gate.v1/stub/admin、stub/web）
         # 页面是静态文件，接口在浏览器侧桩掉；测试文件在认证契约目录里，没装 playwright 的 job 里它自己跳过。
-        run: python -m pytest ../../../../../contracts/auth.gate.v1/tests/test_team_page.py ../../../../../contracts/auth.gate.v1/tests/test_login_page.py -q -rs
+        run: python -m pytest ../../../../../contracts/auth.gate.v1/tests/test_admin_page.py ../../../../../contracts/auth.gate.v1/tests/test_login_page.py -q -rs
 
   hive-e2e:
     needs: changed-areas
@@ -358,6 +358,8 @@ jobs:
         base: ['/', '/Cockpit/']
     env:
       HONEYCOMB_BASE_PATH: ${{ matrix.base }}
+      # 管理端口（gateway.v1 第十三节）只有手写的那份有；生成的那份单端口，smoke.sh 据此跳过
+      HONEYCOMB_SMOKE_ADMIN_BASE: ${{ matrix.dir == 'deploy' && 'http://127.0.0.1:8831' || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -476,6 +478,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HONEYCOMB_NO_PULL: '1'
+      HONEYCOMB_SMOKE_ADMIN_BASE: http://127.0.0.1:8831   # smoke.sh 核对管理端口（第二份不指定，安装脚本自己挑到 8832，见下）
     steps:
       - uses: actions/checkout@v7
       - name: 构建镜像（与 release.yml 同样五张，只构建本机架构）
@@ -538,7 +541,7 @@ jobs:
           grep -qx 'HONEYCOMB_PROJECT=honeycomb' "$RUNNER_TEMP/sh/honeycomb/.env"
           pw2=$(sed -n 's/^HONEYCOMB_PASSWORD=//p' "$HONEYCOMB_DIR/.env")
           deploy/smoke.sh "$PW"                          # 第一份：原口令、原端口照常
-          deploy/smoke.sh "$pw2" http://127.0.0.1:8801    # 第二份：自己的口令、自己的端口
+          HONEYCOMB_SMOKE_ADMIN_BASE=http://127.0.0.1:8832 deploy/smoke.sh "$pw2" http://127.0.0.1:8801    # 第二份：自己的口令、自己的端口
           # 数据真隔离：两份的 mongo / auth 实际挂载的卷逐个不同（只数卷的个数证明不了）
           for svc in mongo auth; do
             a=$(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' honeycomb-$svc-1)
@@ -741,11 +744,14 @@ jobs:
       - name: 起（带部署方的 override）
         run: docker compose -f docker-compose.yml -f test/override.yml up -d --wait --wait-timeout 300
       - name: 契约
+        env:
+          HONEYCOMB_ADMIN_BASE: http://127.0.0.1:8831
         run: test/gateway_contract.sh ci-gateway-password
       - name: 缺省组装仍然完整
         # override 把 mcp 关掉了（验「缺了 AI 桥网关照常起」），冒烟跳过 MCP 那段
         env:
           HONEYCOMB_SMOKE_MCP: '0'
+          HONEYCOMB_SMOKE_ADMIN_BASE: http://127.0.0.1:8831
         run: ./smoke.sh ci-gateway-password
       - name: 失败时的日志
         if: failure()

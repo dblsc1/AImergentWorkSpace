@@ -128,8 +128,11 @@ services:
       # 匿名上报（auth.gate v1.4）：单人模式下不带任何凭据的请求可以上报代理运行（只能往泳道里加记录，
       # 读不到任何东西）。缺省开；端口对外开放时在 .env 里设 false。
       AUTH_ANONYMOUS_REPORT: ${AUTH_ANONYMOUS_REPORT:-true}
-      # 团队管理员（auth.gate v1.6 / v1.7）：逗号分隔的账号名，能在 <站点>team/ 只读地看别的账号，并能替成员改「设置」里的三处。缺省空 = 关。
+      # 团队管理员（auth.gate v1.6 / v1.7）：逗号分隔的账号名，能在管理端口的 <站点>admin/ 只读地看别的账号，并能替成员改「设置」里的三处。缺省空 = 关。
       AUTH_TEAM_ADMINS: ${AUTH_TEAM_ADMINS:-}
+      # 登错端口时的回答里带端口号用（gateway.v1 第十三节）：与网关映射同一个值。
+      AUTH_EMPLOYEE_BIND: ${HONEYCOMB_BIND:-127.0.0.1:8800}
+      AUTH_ADMIN_BIND: ${HONEYCOMB_ADMIN_BIND:-127.0.0.1:8831}
       # 0.0.0.0 在这里是安全的：这台监听只在 honeycomb-net 这个内部 bridge 网里，
       # 本服务在 compose 里根本不映射宿主端口（跟 nexus-core 的 0.0.0.0:8000 同一个道理，
       # 见 modules/nexus-core/code/backend/Dockerfile 的同款注释）。
@@ -226,6 +229,7 @@ services:
         required: false
     ports:
       - "${HONEYCOMB_BIND:-127.0.0.1:8800}:80"
+      - "${HONEYCOMB_ADMIN_BIND:-127.0.0.1:8831}:81"
     # 网关的对外冻结接口见 contracts/gateway.v1/contract.md。部署方用自己的
     # .env 或 `-f 自己的 override.yml` 换认证服务、换登录页、加路由，不改本文件。
     environment:
@@ -249,8 +253,8 @@ services:
       - ../modules/nginx-docker/static:/usr/share/nginx/html/__cockpit:ro
       # 登录页，缺省是登录门占位件自带的；换成自己的就设 HONEYCOMB_LOGIN_DIR。
       - ${HONEYCOMB_LOGIN_DIR:-../contracts/auth.gate.v1/stub/web}:/usr/share/nginx/html/login:ro
-      # 「团队」页（auth.gate v1.6），跟登录页一样是认证占位件自带的静态页。
-      - ../contracts/auth.gate.v1/stub/team:/usr/share/nginx/html/team:ro
+      # 管理页（auth.gate v1.6，原「团队」页），跟登录页一样是认证占位件自带的静态页。
+      - ../contracts/auth.gate.v1/stub/admin:/usr/share/nginx/html/admin:ro
       # 三个前端模块，同样只读挂载、不复制代码：改页面去 modules/<名>/code/frontend/
       # 改，浏览器刷新就生效，不用重建任何镜像。
       - ../modules/hive/code/frontend:/usr/share/nginx/html/hive:ro

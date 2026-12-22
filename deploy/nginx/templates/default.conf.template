@@ -16,8 +16,26 @@ map "$request_method:$http_authorization:$uri" $honeycomb_anon_key {
 }
 limit_req_zone $honeycomb_anon_key zone=honeycomb_anon:1m rate=120r/m;
 
+# 两个入口（gateway.v1 第十三节）：这个请求在哪一边，只由**接受连接的那个监听**定（$server_port 是本机监听端口，
+# 不是 Host 头，客户端改不了）：容器内 81 = 管理端口，80 = 员工端口。写进内部头 X-Nexus-Port，随认证 verify 子请求、
+# api/auth/ 与各上游转发，客户端自带的同名头一律被覆盖。过门的路由由 gate.inc 带上，不 include 它的转发各自写明。
+map $server_port $honeycomb_port {
+    81 admin;
+    default employee;
+}
+# 这一边没有的路径一律 404，全在这一张表里定（server 里只有一条 if）。管理端口是**白名单**：以后加的路由、部署方的额外路由
+# 默认都不在管理端口上；员工端口只挡 admin 与 team。按 $uri（规范化后的路径，location 匹配用的也是它）判，第一条匹配的正则算数。
+map "$honeycomb_port:$uri" $honeycomb_port_refused {
+    default 1;
+    "~^employee:\Q${HONEYCOMB_BASE_PATH}\E(admin|team)(/|$)" 1;
+    "~^employee:" 0;
+    "~^admin:\Q${HONEYCOMB_BASE_PATH}\E((admin|team|login|hive|__cockpit)(/.*)?|api/(auth|core)/.*|favicon\.(ico|svg))?$" 0;
+    "~^admin:/(healthz|__auth_verify)$" 0;
+}
+
 server {
     listen 80;
+    listen 81;
     server_name _;
     charset utf-8;
 
@@ -40,6 +58,9 @@ server {
     # /healthz 与 /__auth_verify 不加前缀：前者只给容器健康检查，后者是内部子请求。
     set $honeycomb_base "${HONEYCOMB_BASE_PATH}";
 
+    # 这个端口上没有的路径（上面的 $honeycomb_port_refused）：在选 location 之前就回 404，不过门，未登录也不露它存在。
+    if ($honeycomb_port_refused) { return 404; }
+
     # 上游一律**运行期解析**（Docker 内置 DNS + 变量 proxy_pass）。写死主机名的
     # proxy_pass 只在 nginx 启动时解析一次：`docker compose up -d` 只重建了 nexus-core
     # （升级换镜像）或 auth 时它们换了 IP，网关还打旧 IP，全站 502 直到重启 web
@@ -56,7 +77,11 @@ server {
 
     # 根路径跳主界面（任务蜂巢）。未登录的话 /hive/ 自己会再跳 /login/，
     # 登录页登录成功后默认回 /，于是又落到这里 —— 一圈下来正好进蜂巢。
-    location = ${HONEYCOMB_BASE_PATH} { return 302 ${HONEYCOMB_BASE_PATH}hive/; }
+    # 管理端口的站点根跳管理页。
+    location = ${HONEYCOMB_BASE_PATH} {
+        if ($honeycomb_port = admin) { return 302 ${HONEYCOMB_BASE_PATH}admin/; }
+        return 302 ${HONEYCOMB_BASE_PATH}hive/;
+    }
 
     # ── 登录门（gateway.v1 冻结：/__auth_verify 与 @to_login 这两个名字）──
     #
@@ -71,6 +96,7 @@ server {
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header X-Nexus-Tenant "";
+        proxy_set_header X-Nexus-Port $honeycomb_port;
         proxy_set_header X-Original-URI $request_uri;
         # 子请求自己的方法永远是 GET；认证服务按原始请求的方法判范围（auth.gate v1.4）。
         proxy_set_header X-Original-Method $request_method;
@@ -93,6 +119,7 @@ server {
         proxy_redirect http://${AUTH_UPSTREAM}/api/auth/ ${HONEYCOMB_BASE_PATH}api/auth/;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Nexus-Port $honeycomb_port;
         proxy_set_header X-Nexus-Tenant "";
         proxy_set_header X-Nexus-Scope "";
         proxy_set_header X-Nexus-Anonymous "";
@@ -130,6 +157,7 @@ server {
         proxy_redirect http://nexus-core:8000/api/core/views/current ${HONEYCOMB_BASE_PATH}__cockpit/current;
         proxy_set_header Host $host;
         proxy_set_header X-Nexus-Tenant $honeycomb_tenant;
+        proxy_set_header X-Nexus-Port $honeycomb_port;
         auth_request_set $honeycomb_scope $upstream_http_x_nexus_scope;
         auth_request_set $honeycomb_anonymous $upstream_http_x_nexus_anonymous;
         proxy_set_header X-Nexus-Scope $honeycomb_scope;
@@ -229,15 +257,20 @@ server {
         index index.html;
         try_files $uri $uri/ ${HONEYCOMB_BASE_PATH}hive/index.html;
     }
-    # 「团队」页（auth.gate v1.6）：管理员切到某个成员、只读地看他的蜂巢。过门，但不注入顶栏——页面自带一条顶栏，
-    # 下面用 iframe 装 ../hive/（同源，本网关没有发 X-Frame-Options / frame-ancestors，所以可以被同源页面装进去）。
-    location ${HONEYCOMB_BASE_PATH}team/ {
+    # 管理页（auth.gate v1.6，原「团队」页；gateway.v1 第十三节）：只在管理端口。管理员切到某个成员、只读地看他的蜂巢。
+    # 过门，但不注入顶栏——页面自带一条顶栏，下面用 iframe 装 ../hive/（同源，本网关没有发 X-Frame-Options / frame-ancestors，
+    # 所以可以被同源页面装进去）。员工端口上 admin、team 在 server 那条 if 就回了 404，走不到这里。
+    location = ${HONEYCOMB_BASE_PATH}admin { return 302 ${HONEYCOMB_BASE_PATH}admin/; }
+    location ${HONEYCOMB_BASE_PATH}admin/ {
         include /etc/nginx/honeycomb/gate.inc;
-        alias /usr/share/nginx/html/team/;
+        alias /usr/share/nginx/html/admin/;
         index index.html;
-        try_files $uri $uri/ ${HONEYCOMB_BASE_PATH}team/index.html;
+        try_files $uri $uri/ ${HONEYCOMB_BASE_PATH}admin/index.html;
         add_header Cache-Control "no-cache";
     }
+    # 旧地址 team/：跳 admin/。
+    location = ${HONEYCOMB_BASE_PATH}team { return 302 ${HONEYCOMB_BASE_PATH}admin/; }
+    location ${HONEYCOMB_BASE_PATH}team/ { return 302 ${HONEYCOMB_BASE_PATH}admin/; }
     location ${HONEYCOMB_BASE_PATH}ring/ {
         include /etc/nginx/honeycomb/gate.inc;
         include /etc/nginx/honeycomb/inject.inc;
