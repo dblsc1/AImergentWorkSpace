@@ -1728,6 +1728,11 @@ def test_viewing_admin_writes_only_the_three_member_settings(team, users):  # v1
         assert _verify(team, both, method, uri)[0] == 403, (method, uri)
     # 网关没转方法：不算
     assert team.req("GET", "/api/auth/verify", cookie=both, headers={"X-Original-URI": "/api/core/activity/settings"})[0] == 403
+    # 绝对地址形式的请求行：对不上前缀，不放
+    assert _verify(team, both, "PUT", "http://127.0.0.1/api/core/activity/settings")[0] == 403
+    # 同时带了 Bearer：只看令牌那一支（坏令牌 401），到不了看成员这一支
+    assert team.req("GET", "/api/auth/verify", cookie=both, headers={
+        "Authorization": "Bearer hct2.bad", "X-Original-Method": "PUT", "X-Original-URI": "/api/core/activity/settings"})[0] == 401
     # 读照旧是只读范围
     status, h = _verify(team, both, "GET", "/api/core/activity/settings")
     assert (status, h.get("X-Nexus-Tenant"), h.get("X-Nexus-Scope")) == (204, ids["bob"], "read")
