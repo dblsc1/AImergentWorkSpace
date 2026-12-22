@@ -1,4 +1,4 @@
-"""auth.gate.v1.4 占位实现：真起进程、真发 HTTP，按契约逐条核对。"""
+"""auth.gate.v1.6 占位实现：真起进程、真发 HTTP，按契约逐条核对。"""
 
 from __future__ import annotations
 
@@ -53,7 +53,8 @@ class Stub:
         r = c.getresponse()
         data = r.read()
         c.close()
-        return r.status, dict(r.getheaders()), data
+        # 同名响应头取第一条：开了团队功能时登录 / 登出回两条 Set-Cookie，会话那条在前
+        return r.status, {k: v for k, v in reversed(r.getheaders())}, data
 
     def login(self, **body):
         status, h, _ = self.req("POST", "/api/auth/login", body)
@@ -1604,3 +1605,177 @@ def test_hct2_needs_its_record_and_hct1_stays_dead_after_epoch_bump_across_resta
     mod.EPOCHS.__init__()
     mod.EPOCHS.refresh()
     assert mod.device_identity(hct1) is None
+
+
+# ── 团队：管理员只读看成员（v1.6）────────────────────────────────────
+
+VIEW_NAME = "cockpit_session_view"
+
+
+@pytest.fixture
+def team(users):
+    env = {**users, "AUTH_TEAM_ADMINS": " Alice , nobody "}
+    s = Stub(env)
+    yield s
+    s.stop()
+
+
+def _ids(users) -> dict:
+    return {n: u["id"] for n, u in json.loads(Path(users["AUTH_USERS_FILE"]).read_text())["users"].items()}
+
+
+def _verify(stub, cookie, method="GET", uri="/api/core/views/tree"):
+    return stub.req("GET", "/api/auth/verify", cookie=cookie,
+                    headers={"X-Original-Method": method, "X-Original-URI": uri})[:2]
+
+
+def _start_viewing(team, users):
+    """alice（管理员）登录并开始看 bob；返回 (只带会话的 cookie, 会话 + 看成员的 cookie, 两个账号 id)。"""
+    ids = _ids(users)
+    _, session = team.login(username="alice", password=PW)
+    status, h, _ = team.req("POST", "/api/auth/team/view", {"user": ids["bob"]}, cookie=session)
+    assert status == 204
+    return session, f"{session}; {h['Set-Cookie'].split(';')[0]}", ids
+
+
+def test_team_list_matrix(team, users):
+    ids = _ids(users)
+    assert team.req("GET", "/api/auth/team")[0] == 401
+    _, bob = team.login(username="bob", password=PW)
+    status, _, body = team.req("GET", "/api/auth/team", cookie=bob)
+    assert status == 403 and json.loads(body) == {"ok": False, "error": "not_team_admin"}
+    _, alice = team.login(username="alice", password=PW)
+    status, _, body = team.req("GET", "/api/auth/team", cookie=alice)
+    assert status == 200 and json.loads(body) == {"ok": True, "members": [{"id": ids["bob"], "name": "bob"}],
+                                                  "viewing": None}
+
+
+def test_team_view_endpoint_rules(team, users):
+    ids = _ids(users)
+    _, alice = team.login(username="alice", password=PW)
+    _, bob = team.login(username="bob", password=PW)
+    assert team.req("POST", "/api/auth/team/view", {"user": ids["bob"]})[0] == 401
+    assert team.req("POST", "/api/auth/team/view", {"user": ids["alice"]}, cookie=bob)[0] == 403
+    for bad in (ids["alice"], "u_nobody", 7, ["x"]):  # 自己 / 不存在 / 不是字符串
+        status, _, body = team.req("POST", "/api/auth/team/view", {"user": bad}, cookie=alice)
+        assert status == 404 and json.loads(body) == {"ok": False, "error": "no_such_member"}
+    c = http.client.HTTPConnection("127.0.0.1", team.port, timeout=10)  # 没有 application/json
+    c.request("POST", "/api/auth/team/view", body='{"user":null}', headers={"Cookie": alice})
+    assert c.getresponse().status == 415
+    status, h, _ = team.req("POST", "/api/auth/team/view", {"user": ids["bob"]}, cookie=alice)
+    cookie_line = h["Set-Cookie"]
+    assert status == 204 and cookie_line.startswith(VIEW_NAME + "=") and "Max-Age=28800" in cookie_line
+    assert "HttpOnly" in cookie_line and "SameSite=Lax" in cookie_line and "Path=/" in cookie_line
+    status, h, _ = team.req("POST", "/api/auth/team/view", {}, cookie=alice)  # 不看了：过期的同名 cookie
+    assert status == 204 and h["Set-Cookie"].startswith(VIEW_NAME + "=;") and "Max-Age=0" in h["Set-Cookie"]
+
+
+def test_viewing_verify_is_member_tenant_read_only(team, users):
+    session, both, ids = _start_viewing(team, users)
+    status, h = _verify(team, both)
+    assert (status, h.get("X-Nexus-Tenant"), h.get("X-Nexus-Scope")) == (204, ids["bob"], "read")
+    status, h = _verify(team, both, uri="/hive/")  # 页面照常，同样是成员的租户
+    assert (status, h.get("X-Nexus-Tenant"), h.get("X-Nexus-Scope")) == (204, ids["bob"], "read")
+    for method in ("POST", "PUT", "DELETE", "PATCH"):
+        assert _verify(team, both, method, "/api/core/activities")[0] == 403
+    # 只放 GET / HEAD：上报面的 POST 也不放（不往成员的泳道里加记录），页面路径上的 POST 同样不放
+    assert _verify(team, both, "POST", "/api/core/agents/start")[0] == 403
+    assert _verify(team, both, "POST", "/hive/pets/anything")[0] == 403
+    assert _verify(team, both, "HEAD", "/hive/")[0] == 204
+    # <前缀>api/ 下别的接口不开（那些后端不认范围头）；借 %2e%2e 绕出接口区的也按接口拒绝
+    assert _verify(team, both, "GET", "/api/agent/chat")[0] == 403
+    assert _verify(team, both, "GET", "/api/core/%2e%2e/hive/")[0] == 403
+    # 网关会改写的写法一律不放：门看到的是原样地址，//api/agent/x 在网关眼里就是 /api/agent/x
+    for rewritten in ("//api/agent/chat", "/./api/agent/chat", "/hive/../api/agent/chat", "/%2e/api/agent/chat",
+                      "/hive//index.html", "/hive/%5c..%5capi/agent/chat", "api/agent/chat"):
+        assert _verify(team, both, "GET", rewritten)[0] == 403, rewritten
+    assert _verify(team, both, "GET", "/hive/hex-stage-page.js?v=1")[0] == 204
+    # 团队接口不经过 verify，看着别人时照常可用；me 多一个 viewing，user 仍是管理员
+    status, _, body = team.req("GET", "/api/auth/me", cookie=both)
+    assert json.loads(body) == {"ok": True, "user": {"id": ids["alice"], "name": "alice"},
+                                "viewing": {"id": ids["bob"], "name": "bob"}}
+    status, _, body = team.req("GET", "/api/auth/team", cookie=both)
+    assert json.loads(body)["viewing"] == {"id": ids["bob"], "name": "bob"}
+    # 只带会话没有看成员 cookie：照旧
+    status, h = _verify(team, session, "POST", "/api/core/activities")
+    assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["alice"], False)
+
+
+def test_stop_viewing_restores_normal_verify(team, users):
+    session, _, ids = _start_viewing(team, users)
+    _, h, _ = team.req("POST", "/api/auth/team/view", {"user": None}, cookie=session)
+    status, h = _verify(team, session + "; " + h["Set-Cookie"].split(";")[0], "POST", "/api/core/activities")
+    assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["alice"], False)
+
+
+def test_view_cookie_ignored_unless_admin_and_signed_for_this_session(team, users):
+    session, both, ids = _start_viewing(team, users)
+    view = both.split("; ", 1)[1]
+    _, bob = team.login(username="bob", password=PW)  # 非管理员出示管理员的看成员 cookie
+    status, h = _verify(team, f"{bob}; {view}", "POST", "/api/core/activities")
+    assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["bob"], False)
+    tampered = view.rpartition("~")[0] + "~" + "0" * 64
+    assert _verify(team, f"{session}; {tampered}", "POST", "/api/core/activities")[0] == 204
+    assert "X-Nexus-Scope" not in _verify(team, f"{session}; {tampered}")[1]
+    assert "X-Nexus-Scope" not in _verify(team, f"{session}; {VIEW_NAME}=garbage")[1]
+
+
+def test_view_cookie_dies_with_admin_password_change(team, users):
+    _, both, ids = _start_viewing(team, users)
+    view = both.split("; ", 1)[1]
+    assert _cli(users, "passwd", "alice", password="another-pass-2").returncode == 0
+    time.sleep(2.6)
+    _, fresh = team.login(username="alice", password="another-pass-2")  # 新会话盐签的会话
+    status, h = _verify(team, f"{fresh}; {view}", "POST", "/api/core/activities")
+    assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["alice"], False)
+
+
+def test_deleted_member_falls_back(team, users):
+    _, both, ids = _start_viewing(team, users)
+    assert _cli(users, "deluser", "bob").returncode == 0
+    time.sleep(2.6)
+    status, h = _verify(team, both, "POST", "/api/core/activities")
+    assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["alice"], False)
+
+
+def test_logout_clears_both_cookies(team, users):
+    _, both, _ = _start_viewing(team, users)
+    c = http.client.HTTPConnection("127.0.0.1", team.port, timeout=10)
+    c.request("POST", "/api/auth/logout", headers={"Cookie": both})
+    r = c.getresponse()
+    lines = [v for k, v in r.getheaders() if k == "Set-Cookie"]
+    assert r.status == 204 and len(lines) == 2
+    assert {line.split("=", 1)[0] for line in lines} == {"cockpit_session", VIEW_NAME}
+    assert all("Max-Age=0" in line for line in lines)
+
+
+def test_login_clears_a_leftover_view_cookie(team, users):
+    """上一次看成员留下的 cookie 还没过期：重新登录要把它清掉，不然管理员不知不觉看着别人的数据。"""
+    c = http.client.HTTPConnection("127.0.0.1", team.port, timeout=5)
+    c.request("POST", "/api/auth/login", body=json.dumps({"username": "alice", "password": PW}),
+              headers={"Content-Type": "application/json"})
+    resp = c.getresponse()
+    resp.read()
+    cookies = resp.headers.get_all("Set-Cookie")
+    c.close()
+    assert resp.status == 204 and len(cookies) == 2
+    cleared = [x for x in cookies if x.startswith(VIEW_NAME + "=")]
+    assert len(cleared) == 1 and cleared[0].startswith(VIEW_NAME + "=;") and "Max-Age=0" in cleared[0]
+
+
+def test_team_feature_off_by_default(stub, users):
+    ids = _ids(users)
+    _, alice = stub.login(username="alice", password=PW)
+    assert stub.req("GET", "/api/auth/team", cookie=alice)[0] == 403
+    assert stub.req("POST", "/api/auth/team/view", {"user": ids["bob"]}, cookie=alice)[0] == 403
+    status, h = _verify(stub, alice + f"; {VIEW_NAME}=1~x~y~z", "POST", "/api/core/activities")
+    assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["alice"], False)
+
+
+def test_shared_password_identity_is_never_team_admin(tmp_path, users):
+    s = Stub({**users, "AUTH_PASSWORD": PW, "AUTH_TEAM_ADMINS": "alice"})
+    try:
+        _, cookie = s.login(password=PW)
+        assert s.req("GET", "/api/auth/team", cookie=cookie)[0] == 403
+    finally:
+        s.stop()

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>团队</title>
+<style>
+  :root { color-scheme: light dark; --bar: #f4f5f7; --text: #1a1d23; --border: #d7dbe0; --accent: #2f6feb; }
+  @media (prefers-color-scheme: dark) { :root { --bar: #1e2126; --text: #e8eaed; --border: #33373e; --accent: #5b8dfb; } }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; font: 14px system-ui, sans-serif; color: var(--text); }
+  #bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--bar); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  #bar b { margin-right: 8px; }
+  button { font: inherit; color: inherit; background: transparent; border: 1px solid var(--border); border-radius: 6px; padding: 3px 12px; cursor: pointer; }
+  button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #frame { flex: 1; border: 0; width: 100%; }
+  #denied { padding: 24px; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="bar"><b>团队</b><span id="buttons"></span></div>
+<iframe id="frame" src="about:blank" hidden></iframe>
+<div id="denied" hidden>这个账号不是团队管理员</div>
+<script>
+(function () {
+  var buttons = document.getElementById("buttons"), frame = document.getElementById("frame");
+
+  function load() {
+    return fetch("../api/auth/team", { credentials: "same-origin" }).then(function (r) {
+      if (r.status === 401) { location.href = "../login/"; return null; }
+      if (r.status === 403) {
+        document.getElementById("bar").hidden = true;
+        document.getElementById("denied").hidden = false;
+        return null;
+      }
+      return r.json();
+    });
+  }
+
+  function draw(team) {
+    buttons.textContent = "";
+    var mine = document.createElement("button");
+    mine.textContent = "我的蜂巢";
+    mine.className = team.viewing ? "" : "on";
+    mine.onclick = function () { switchTo(null); };
+    buttons.appendChild(mine);
+    team.members.forEach(function (m) {
+      var b = document.createElement("button");
+      b.textContent = m.name;
+      b.className = team.viewing && team.viewing.id === m.id ? "on" : "";
+      b.onclick = function () { switchTo(m.id); };
+      buttons.appendChild(b);
+    });
+  }
+
+  function reloadFrame() {
+    frame.hidden = false;
+    frame.src = "../hive/?_=" + Date.now();
+  }
+
+  function switchTo(id) {
+    fetch("../api/auth/team/view", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ user: id })
+    }).then(function () { return load(); }).then(function (team) {
+      if (team) { draw(team); reloadFrame(); }
+    });
+  }
+
+  load().then(function (team) {
+    if (team) { draw(team); reloadFrame(); }
+  });
+})();
+</script>
+</body>
+</html>

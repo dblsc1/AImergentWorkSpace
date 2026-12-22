@@ -147,7 +147,12 @@ docker compose run --rm auth python /app/auth_stub.py adduser bob
 docker compose up -d
 ```
 
-登录页随之多出「账号」一栏。`passwd <名字>` 改密码，`deluser <名字>` 删账号（数据不动），`users` 列出全部；改密码、删账号两秒内把该账号所有已登录的地方踢下线。从共享口令切过来、想保留原来的数据：`adduser <名字> --id u_local`，这个账号就接手那一份。`NEXUS_TENANT_STRICT=1` 让后端拒绝没带账号的请求，而不是悄悄落进共用的那一份。
+登录页随之多出「账号」一栏。
+
+团队：在 `.env` 里设 `AUTH_TEAM_ADMINS=alice`（账号名，逗号分隔），`docker compose up -d` 后，用这个账号登录并打开 `<站点>team/`。
+点一个成员，就只读地看到他的蜂巢；点「我的蜂巢」回到自己的。
+
+`passwd <名字>` 改密码，`deluser <名字>` 删账号（数据不动），`users` 列出全部；改密码、删账号两秒内把该账号所有已登录的地方踢下线。从共享口令切过来、想保留原来的数据：`adduser <名字> --id u_local`，这个账号就接手那一份。`NEXUS_TENANT_STRICT=1` 让后端拒绝没带账号的请求，而不是悄悄落进共用的那一份。
 
 为什么这么划：开源版不该捆绑任何真实账号系统。需要更多的人，换掉那个实现就行 —— 只要还满足同一份契约的端点和三条不变量，**组装层一行都不用改**。
 
