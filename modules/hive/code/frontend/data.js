@@ -429,7 +429,7 @@
   // 读 agents/last-report：回 {at}（at 为 ISO 字符串或 null），读不到或回答里没有 at 这个键 = null。从不 reject。
   function fetchLastReport(options) {
     return request(resolveFetch(options), "GET", BASE + "api/core/agents/last-report").then(function (r) {
-      return r.ok && r.data && "at" in r.data ? { at: r.data.at } : null;
+      return r.ok && r.data && typeof r.data === "object" && "at" in r.data ? { at: r.data.at } : null;
     });
   }
 

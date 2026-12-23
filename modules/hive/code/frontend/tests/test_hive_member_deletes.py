@@ -131,7 +131,7 @@ def test_cards_are_hidden_on_403_or_a_failed_read(browser, base) -> None:  # noq
             st.page.wait_for_timeout(400)
             hidden = st.page.locator(DELETED_CARD).count() == 0, st.page.locator(CHANGES_CARD).count() == 0
             assert hidden == ((True, False) if "deleted_status" in kw else (False, True)), (kw, hidden)
-            assert stub.reads("audit") <= 1 and stub.reads("deleted") == 1
+            assert stub.reads("audit") == 1 and stub.reads("deleted") == 1
 
 
 def test_empty_lists_keep_the_cards_with_one_line(browser, base) -> None:  # noqa: F811  三十八·12、13

@@ -125,4 +125,5 @@ const limited = S.changeRows(many, nameOf);
 assert.strictEqual(limited.length, 100);
 assert.strictEqual(limited[0].values[0], "n0", "新的在前：保留服务端给的顺序，取前 100");
 assert.deepStrictEqual(S.changeRows(null, nameOf), []);
+assert.deepStrictEqual(S.changeRows([null, undefined], nameOf), []);   // 清单里混进空项不炸
 console.log("hex-settings-card.test.js ok");

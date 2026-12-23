@@ -136,7 +136,7 @@
   function changeRows(items, nameOf) {
     var rows = [];
     (items || []).forEach(function (e) {
-      if (rows.length >= CHANGE_LIMIT || e.outcome !== "applied" || CHANGE_TYPES.indexOf(e.objectType) < 0) return;
+      if (!e || rows.length >= CHANGE_LIMIT || e.outcome !== "applied" || CHANGE_TYPES.indexOf(e.objectType) < 0) return;
       var changes = e.changes || {}, before = e.before || {}, what, values;
       if (e.op === "update") {
         var keys = Object.keys(CHANGE_KEY).filter(function (k) { return k in changes; });
@@ -572,13 +572,14 @@
       dlBody.forEach(function (x) {
         var li = el("li", "hs-item");
         li.appendChild(el("span", "hs-scope", deletedKindWord(x.objectType)));
-        li.appendChild(el("span", "hs-item-name", String(x.name)));
+        var name = String(x.name || x.objectId);
+        li.appendChild(el("span", "hs-item-name", name));
         if (x.parentName) li.appendChild(el("span", "hs-item-meta", String(x.parentName)));
         li.appendChild(el("span", "hs-item-meta", stampText(x.deletedAt)));
         [["恢复", "restore"], ["彻底清除", "purge"]].forEach(function (b) {
           var btn = el("button", b[1] === "purge" ? "hs-btn hs-danger" : "hs-btn", b[0]); btn.type = "button"; btn.disabled = dlBusy;
           btn.addEventListener("click", function () {
-            if (b[1] === "purge" && !window.confirm("彻底清除「" + x.name + "」？\n清除后不能再恢复。")) return;
+            if (b[1] === "purge" && !window.confirm("彻底清除「" + name + "」？\n清除后不能再恢复。")) return;
             dlSend(b[1], { objectType: x.objectType, objectId: x.objectId });
           });
           li.appendChild(btn);
@@ -612,7 +613,11 @@
         chPaint(r.ok && r.body && Array.isArray(r.body.items) ? r.body.items : null);
       });
     }
-    function loadDeletedAndChanges() { return pfViewing ? loadDeleted().then(loadChanges) : Promise.resolve(); }
+    function loadDeletedAndChanges() {
+      if (pfViewing) return loadDeleted().then(loadChanges);
+      dlBody = null; dlPaint(); chPaint(null);   // 不再看成员：两张卡收掉，不留上一个成员的清单
+      return Promise.resolve();
+    }
     function dlSend(action, body) {
       if (dlBusy) return;
       dlBusy = true; dlPaint(); say(dlMsg, "");
