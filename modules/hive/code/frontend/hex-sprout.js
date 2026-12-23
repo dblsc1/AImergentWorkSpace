@@ -82,7 +82,7 @@
     var deg = H.cellAngle(ax);
     var zone = null;
     (ctx.state.hive.zones || []).forEach(function (z) {
-      if (!zone && !z.deleted && H.inSector(deg, { start: z.startAngle, sweep: z.sweepDeg })) zone = z;
+      if (!zone && H.inSector(deg, { start: z.startAngle, sweep: z.sweepDeg })) zone = z;
     });
     if (!zone) return null;
     return { q: ax.q, r: ax.r, zone: zone };

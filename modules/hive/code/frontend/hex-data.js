@@ -879,7 +879,10 @@
     });
     borders = borders.concat(centerEdges);
     return {
-      center: CENTER, radius: maxRing, zones: zoneModels, cells: cells,
+      center: CENTER, radius: maxRing, cells: cells,
+      // zones 只有活的：分区规划、换分区的选择器、拖着排序、空白处长新项目、中心配色都读它，按已删除的不存在来算（「四十」4）。
+      // 画分区标签和边界用 drawnZones（活的在前，员工已删除的排在最后）。
+      zones: zoneModels.filter(function (z) { return !z.deleted; }), drawnZones: zoneModels,
       borders: borders, extensions: extensions,
       // 中心格是计时井，六条边全都朝着分区 —— 整圈都要让开。
       centerBoundaryDirs: [true, true, true, true, true, true]

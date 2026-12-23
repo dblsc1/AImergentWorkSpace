@@ -52,15 +52,17 @@ def test_deleted_cells_and_zone_are_drawn_greyed_in_place_and_nothing_else_moves
         st.page.wait_for_timeout(300)
         before = st.page.evaluate("""() => { const A = window.NexusTableHexApp.getState(); return {
             tree: JSON.stringify(A.tree), todos: JSON.stringify(A.todos), status: document.querySelector('#hexStatus').textContent,
-            ids: [...document.querySelectorAll('.hex-cell[data-project-id]')].map(e => e.dataset.projectId), zones: A.hive.zones.filter(z => !z.deleted).map(z => z.id)} }""")
+            ids: [...document.querySelectorAll('.hex-cell[data-project-id]')].map(e => e.dataset.projectId), zones: A.hive.zones.map(z => z.id)} }""")
     setup, box = member_setup()
     with open_stage(browser, base, width=1280, setup=setup) as st:
         _wait_gone(st)
         st.page.wait_for_selector(".hex-zone-label.is-deleted")
         after = st.page.evaluate("""() => { const A = window.NexusTableHexApp.getState(); return {
             tree: JSON.stringify(A.tree), todos: JSON.stringify(A.todos), status: document.querySelector('#hexStatus').textContent,
-            ids: [...document.querySelectorAll('.hex-cell[data-project-id]')].map(e => e.dataset.projectId), zones: A.hive.zones.filter(z => !z.deleted).map(z => z.id)} }""")
+            ids: [...document.querySelectorAll('.hex-cell[data-project-id]')].map(e => e.dataset.projectId), zones: A.hive.zones.map(z => z.id)} }""")
         assert after == before and "2 个分区 · 3 个项目" in after["status"]            # 树、待办、「N 个分区 · M 个项目」、项目格、分区一个没变
+        # 选择器、分区规划、拖着排序读的那份分区清单（hive.zones）里没有已删除的；画标签用的另一份里才有
+        assert st.page.evaluate("() => window.NexusTableHexApp.getState().hive.drawnZones.map(z => z.id)") == [*after["zones"], "z_gone"]
         gone = st.page.locator(".hex-cell.is-deleted[data-deleted-id]")
         assert sorted(gone.evaluate_all("els => els.map(e => [e.dataset.deletedId, e.dataset.zoneId])")) == [["p_in_gone", "z_gone"], ["p_old", "z_a"]]
         assert st.page.locator(".hex-cell.is-deleted .hd-gone-mark").all_inner_texts() == ["员工已删除", "员工已删除"]

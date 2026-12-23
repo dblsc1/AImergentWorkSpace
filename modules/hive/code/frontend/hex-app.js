@@ -342,9 +342,9 @@
       center.classList.add("is-hover");
     }
 
-    state.borderLayer = B.mount(camEl, state.hive.zones);
+    state.borderLayer = B.mount(camEl, state.hive.drawnZones);
 
-    state.hive.zones.forEach(function (zone) {
+    state.hive.drawnZones.forEach(function (zone) {
       var el = buildLabel(zone);
       if (!zone.deleted) Z.bind(el);
       camEl.appendChild(el);
