@@ -248,8 +248,7 @@
     el.dataset.zoneId = zone.id;
     if (zone.deleted) {   // 员工已删除的分区：灰着，点名字露出「恢复」「彻底清除」；不能拖、不开规划面板
       el.classList.add("is-deleted", "hd-gone"); el.style.setProperty("--zone-color", "var(--line)");
-      el.innerHTML = '<span class="hex-zone-pill hd-gone-name"></span><span class="hd-gone-mark">员工已删除</span>' + DEL.opsHtml(zone.deleted);
-      el.firstChild.textContent = zone.name;
+      DEL.fillZoneLabel(el, zone.name, zone.deleted);
       return el;
     }
     el.title = "拖动可以挪位置，双击回到默认位置";

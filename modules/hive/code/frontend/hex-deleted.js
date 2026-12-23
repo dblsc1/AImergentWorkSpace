@@ -29,6 +29,11 @@
       '<button type="button" class="hex-mini is-danger" data-deleted-act="purge"' + at + ">彻底清除</button>" +
       '<span class="hd-gone-err" role="status" hidden></span></span>';
   }
+  /** 被删的分区的标签：名字（当文字）+ 标记 + 两个按钮。被删对象的标记都在本文件里拼，hex-app 不多一处 innerHTML */
+  function fillZoneLabel(el, name, x) {
+    el.innerHTML = '<span class="hex-zone-pill hd-gone-name"></span><span class="hd-gone-mark">员工已删除</span>' + opsHtml(x);
+    el.firstChild.textContent = name;
+  }
   /** 任务列表里被删的任务：一行名字 + 标记，点名字展开按钮（openId = 展开着的那条） */
   function taskRowsHtml(items, projectId, openId) {
     return tasksOf(items, projectId).map(function (x) {
@@ -42,7 +47,7 @@
       '<div class="hd-gone-head"><span class="hd-gone-mark">员工已删除</span>' + opsHtml(x) + "</div>" +
       '<ul class="hex-list hd-gone-list">' + taskRowsHtml(items, x.objectId, openId) + "</ul></div>";
   }
-  var P = { deletedList: deletedList, stampText: stampText, tasksOf: tasksOf, opsHtml: opsHtml, taskRowsHtml: taskRowsHtml, projectPanelHtml: projectPanelHtml };
+  var P = { fillZoneLabel: fillZoneLabel, deletedList: deletedList, stampText: stampText, tasksOf: tasksOf, opsHtml: opsHtml, taskRowsHtml: taskRowsHtml, projectPanelHtml: projectPanelHtml };
   if (typeof module !== "undefined" && module.exports) { module.exports = P; return; }
 
   // ── 读与写 ──
