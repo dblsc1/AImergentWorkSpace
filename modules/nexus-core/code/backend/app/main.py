@@ -37,6 +37,7 @@ from .modules.events.router import router as events_router
 from .modules.events.service import InvalidQueryError
 from .modules.export.router import router as export_router
 from .modules.planner.errors import ForbiddenError, StalePlanError, UnprocessableError
+from .modules.planner.deleted_router import router as planner_deleted_router
 from .modules.planner.import_router import router as planner_import_router
 from .modules.planner.repo import ensure_tenant_indexes
 from .modules.planner.service import HasChildrenError, InvalidInputError, NotFoundError
@@ -114,6 +115,7 @@ app.include_router(agents_router, prefix=API_PREFIX)  # v2.1 AI 代理运行
 app.include_router(private_folders_router, prefix=API_PREFIX)  # v2.66 私人文件夹清单
 app.include_router(private_usage_router, prefix=API_PREFIX)  # v2.66 私人文件夹只报用量
 app.include_router(sessions_router, prefix=API_PREFIX)  # v2.11 改挂未分类时间
+app.include_router(planner_deleted_router, prefix=API_PREFIX)  # v2.68：必须先于 unified_router 的 /{type} 兜底
 app.include_router(planner_unified_router, prefix=API_PREFIX)
 app.include_router(views_router, prefix=API_PREFIX)
 app.include_router(export_router, prefix=API_PREFIX)

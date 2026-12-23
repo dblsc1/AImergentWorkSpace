@@ -98,6 +98,8 @@ _COLLECTIONS = (
     "agent_place_rules", "agent_name_rules",
     # v2.66 私人文件夹：用量、清单、开关（随导出 / 恢复走）。
     "agent_private_usage", "agent_private_folders", "agent_private_folder_switches",
+    # v2.68 员工删掉的留给管理员（不随导出 / 恢复走，随清空）。
+    "planner_deleted",
 )
 
 

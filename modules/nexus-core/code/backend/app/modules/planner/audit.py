@@ -25,7 +25,11 @@ OP_UPDATE = "update"
 OP_DELETE = "delete"
 #: 整库快照恢复（契约 v1.9）：一次写满 zones/projects/tasks，只对空实例开放。
 OP_RESTORE = "restore"
-VALID_OPS = (OP_CREATE, OP_UPDATE, OP_DELETE, OP_RESTORE)
+#: 管理员清除员工删掉的东西（v2.68）；批准 / 不要 AI 的提议或报告（v2.69）。
+OP_PURGE = "purge"
+OP_APPROVE = "approve"
+OP_REJECT = "reject"
+VALID_OPS = (OP_CREATE, OP_UPDATE, OP_DELETE, OP_RESTORE, OP_PURGE, OP_APPROVE, OP_REJECT)
 
 OUTCOME_APPLIED = "applied"
 OUTCOME_DENIED = "denied"
