@@ -118,6 +118,7 @@
   var newInput = document.getElementById("new-password");
   var againInput = document.getElementById("again-password");
   var changeButton = document.getElementById("change-submit");
+  var heading = document.getElementById("heading");
 
   function askMe() {
     return fetch(BASE + "api/auth/me", { credentials: "same-origin" })
@@ -131,6 +132,7 @@
     clearError();
     form.hidden = true;
     changeForm.hidden = false;
+    heading.textContent = "第一次登录，请设一个新密码";
     oldRow.hidden = password !== "";
     (password !== "" ? newInput : oldInput).focus();
   }
@@ -183,6 +185,7 @@
           // 回到登录表单再登录：这一步要是没成（断网、限次），人看到的是登录表单，不是已经没有当前密码可填的改密码表单。
           changeForm.hidden = true;
           form.hidden = false;
+          heading.textContent = "登录";
           return submitLogin(pendingUser, fresh);
         }
         return response.json().catch(function () { return {}; }).then(function (body) {

@@ -18,6 +18,7 @@ import pytest
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
+SHOTS = Path("/tmp/claude-1000/s/322117540543/scratchpad/team-folders-shots")
 WEB_DIR = Path(__file__).resolve().parents[1] / "stub" / "web"
 
 
@@ -126,7 +127,10 @@ def test_flagged_login_shows_the_form_without_current_password_and_changes_it(br
     sign_in(pg)
     pg.wait_for_selector("#change-form:not([hidden])")
     assert pg.is_hidden("#login-form") and pg.is_hidden("#old-row")
+    assert pg.inner_text("#heading") == "第一次登录，请设一个新密码"
     assert pg.locator("#change-submit").inner_text() == "修改密码"
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    pg.screenshot(path=str(SHOTS / "first-login-form.png"))
     for sel in ("#new-password", "#again-password"):
         assert pg.get_attribute(sel, "type") == "password" and pg.get_attribute(sel, "autocomplete") == "new-password"
     fill_change(pg, "second-pass-2", "second-pass-3")  # 两次不一样
@@ -145,6 +149,7 @@ def test_existing_flagged_session_asks_for_current_password(browser, site) -> No
     pg = open_login(browser, site, fake)
     pg.wait_for_selector("#change-form:not([hidden])")
     assert pg.is_visible("#old-row") and pg.get_attribute("#old-password", "type") == "password"
+    assert pg.inner_text("#heading") == "第一次登录，请设一个新密码"
     fill_change(pg, "second-pass-2", "second-pass-2", old="first-pass-1")
     pg.wait_for_url(re.compile(r"^http://[^/]+/hive/$"))
     assert fake.posts("password") == [{"old": "first-pass-1", "new": "second-pass-2"}]
@@ -179,7 +184,7 @@ def test_a_failed_login_after_the_change_goes_back_to_the_login_form(browser, si
     fake.login_status = 429  # 密码改成了，重新登录被限次
     fill_change(pg, "second-pass-2", "second-pass-2")
     pg.wait_for_function("() => !document.querySelector('#error').hidden")
-    assert pg.is_hidden("#change-form") and pg.is_visible("#login-form")
+    assert pg.is_hidden("#change-form") and pg.is_visible("#login-form") and pg.inner_text("#heading") == "登录"
     assert fake.posts("password") == [{"old": "first-pass-1", "new": "second-pass-2"}]
     pg.close()
 

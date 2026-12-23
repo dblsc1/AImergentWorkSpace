@@ -38,6 +38,25 @@ class Fake:
         self.raw_fail: tuple[int, str] | None = None  # 非 JSON 的错误正文
         self.hold_reads = False
         self.reads: list = []
+        self.pending: list[dict] = []  # 待批准的私人文件夹（nexus-core v2.72）
+        self.folders_status = 200
+        self.decision_reply: tuple[int, str] | None = None
+        self.decisions: list[dict] = []
+        self.folder_reads = 0
+
+    def handle_folders(self, route) -> None:
+        req = route.request
+        if req.method == "GET":
+            self.folder_reads += 1
+            if self.folders_status != 200:
+                return route.fulfill(status=self.folders_status, content_type="application/json", body="{}")
+            return self._json(route, 200, {"total": len(self.pending), "items": self.pending})
+        body = json.loads(req.post_data)
+        self.decisions.append(body)
+        if self.decision_reply:
+            return self._json(route, self.decision_reply[0], {"ok": False, "error": self.decision_reply[1]})
+        self.pending = [f for f in self.pending if (f["user"], f["id"]) != (body["user"], body["id"])]
+        self._json(route, 200, {"user": body["user"], "id": body["id"], "status": body["decision"]})
 
     def handle(self, route) -> None:
         req = route.request
@@ -126,6 +145,7 @@ def make_page(browser, site):
         fake = Fake()
         fake.admin = admin
         pg.route(re.compile(r".*/api/auth/.*"), fake.handle)
+        pg.route(re.compile(r".*/api/core/team/private-folders(/decision)?$"), fake.handle_folders)
         pg.route(re.compile(r".*/hive/.*"), lambda r: r.fulfill(status=200, content_type="text/html", body="hive"))
         pg.route(re.compile(r".*/login/$"), lambda r: r.fulfill(status=200, content_type="text/html", body="login"))
         pg.fake = fake  # type: ignore[attr-defined]
@@ -558,3 +578,131 @@ def test_an_older_refresh_cannot_overwrite_a_newer_one(page) -> None:
     page.fake.release_read(0)
     page.wait_for_timeout(200)
     assert page.inner_text("#viewing-pill") == "正在看 dave" and page.inner_text("#title") == "dave"
+
+
+# ── 待批准的私人文件夹、成功行、「不看了」（nexus-core v2.72 / v1.13 之后）──────────────
+
+FOLDER_ROWS = [
+    {"user": "u_b", "id": "f1", "path": "/home/bob/日记  本\n第二行", "clientKey": "pc1", "requestedAt": "2026-12-23T03:04:00+00:00"},
+    {"user": "u_x", "id": "f2", "path": "C:\\Users\\x\\<b>私人</b>", "clientKey": "pc2", "requestedAt": "2026-12-23T05:06:00+00:00"},
+]
+SHOTS = Path("/tmp/claude-1000/s/322117540543/scratchpad/team-folders-shots")
+
+
+def open_with_pending(browser, site, rows=FOLDER_ROWS, **fake_kw):
+    pg = browser.new_page(viewport={"width": 1440, "height": 900})
+    fake = Fake()
+    fake.pending = [dict(r) for r in rows]
+    for k, v in fake_kw.items():
+        setattr(fake, k, v)
+    pg.route(re.compile(r".*/api/auth/.*"), fake.handle)
+    pg.route(re.compile(r".*/api/core/team/private-folders(/decision)?$"), fake.handle_folders)
+    pg.route(re.compile(r".*/hive/.*"), lambda r: r.fulfill(status=200, content_type="text/html", body="hive"))
+    pg.fake = fake  # type: ignore[attr-defined]
+    pg.goto(site + "/admin/index.html")
+    pg.wait_for_selector("#rail:not([hidden])")
+    return pg
+
+
+def test_pending_block_is_absent_when_nothing_is_pending_or_the_read_fails(browser, site) -> None:
+    for kw in ({"rows": []}, {"folders_status": 500}):
+        pg = open_with_pending(browser, site, **kw)
+        assert pg.locator("#pending-folders").is_hidden() and pg.inner_text("#problem") == ""
+        pg.close()
+
+
+def test_pending_block_lists_name_full_path_time_and_two_buttons(browser, site) -> None:
+    pg = open_with_pending(browser, site)
+    rows = pg.locator("#folder-rows tr")
+    assert rows.count() == 2 and pg.inner_text("#pending-folders h2") == "待批准的私人文件夹"
+    assert pg.locator("#pending-folders").is_visible()
+    first = rows.nth(0).locator("td")
+    assert first.nth(0).inner_text() == "bob"  # 员工名取自团队名单
+    assert first.nth(1).text_content() == "/home/bob/日记  本\n第二行"  # 每个空格、换行都在
+    assert pg.evaluate("getComputedStyle(document.querySelector('#folder-rows td.path')).whiteSpace") == "pre-wrap"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", first.nth(2).inner_text())
+    assert first.nth(3).locator("button").all_inner_texts() == ["批准", "拒绝"]
+    second = rows.nth(1).locator("td")
+    assert second.nth(0).inner_text() == "u_x"  # 名单里没有：退回 id
+    assert second.nth(1).text_content() == "C:\\Users\\x\\<b>私人</b>" and pg.locator("#folder-rows b").count() == 0  # 只当文本
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    pg.screenshot(path=str(SHOTS / "overview-two-pending.png"))
+    pg.close()
+
+
+def test_deciding_posts_user_id_decision_and_rereads_the_list(browser, site) -> None:
+    pg = open_with_pending(browser, site)
+    reads = pg.fake.folder_reads
+    pg.locator("#folder-rows tr").nth(0).get_by_text("批准").click()
+    pg.wait_for_function("document.querySelectorAll('#folder-rows tr').length === 1")
+    assert pg.fake.decisions == [{"user": "u_b", "id": "f1", "decision": "approved"}]
+    assert pg.fake.folder_reads > reads
+    pg.locator("#folder-rows tr").nth(0).get_by_text("拒绝").click()
+    pg.wait_for_selector("#pending-folders", state="hidden")  # 空了：整块消失
+    assert pg.fake.decisions[1] == {"user": "u_x", "id": "f2", "decision": "rejected"}
+    pg.close()
+
+
+def test_a_refused_decision_shows_one_line_and_rereads(browser, site) -> None:
+    pg = open_with_pending(browser, site, decision_reply=(409, "gone"))
+    pg.fake.pending = [dict(FOLDER_ROWS[0])]
+    pg.locator("#folder-rows tr").nth(0).get_by_text("批准").click()
+    pg.wait_for_function("document.getElementById('problem').textContent !== ''")
+    assert pg.inner_text("#problem") == "没成功（HTTP 409）" and pg.locator("#folder-rows tr").count() == 1
+    assert pg.locator("#folder-rows button").first.is_enabled()
+    pg.close()
+
+
+def test_the_list_is_reread_whenever_the_overview_refreshes(browser, site) -> None:
+    pg = open_with_pending(browser, site, rows=[])
+    assert pg.locator("#pending-folders").is_hidden()
+    pg.fake.pending = [dict(FOLDER_ROWS[0])]
+    pg.locator("#table-rows tr").nth(0).locator("button").click()  # 看蜂巢 → 名单重读
+    pg.wait_for_selector("#hive-view:not([hidden])")
+    pg.click("#stop-view")
+    pg.wait_for_selector("#hive-view", state="hidden")
+    pg.click("#go-overview")
+    pg.wait_for_selector("#pending-folders:not([hidden])")
+    pg.close()
+
+
+def test_success_lines_after_create_and_reset(page) -> None:
+    go_staff(page)
+    page.fill("#new-name", "zhang")
+    page.fill("#new-password", "long-enough-1")
+    page.click("#create-go")
+    page.wait_for_function("document.getElementById('note').textContent !== ''")
+    assert page.inner_text("#note") == "已新建 zhang" and page.inner_text("#problem") == ""
+    card(page, "bob").get_by_text("重设密码").click()
+    page.fill("#pw-u_b", "another-long-1")
+    card(page, "bob").get_by_text("确定").click()
+    page.wait_for_function("document.getElementById('note').textContent.startsWith('已重设')")
+    assert page.inner_text("#note") == "已重设 bob 的密码"
+    card(page, "bob").get_by_text("看蜂巢").click()  # 下一个动作会清掉旧的成功行
+    page.wait_for_selector("#hive-view:not([hidden])")
+
+
+def test_failed_create_shows_no_success_line(page) -> None:
+    go_staff(page)
+    page.fake.fail = (409, "name_taken")
+    page.fill("#new-name", "bob")
+    page.fill("#new-password", "long-enough-1")
+    page.click("#create-go")
+    page.wait_for_function("document.getElementById('problem').textContent !== ''")
+    assert page.inner_text("#note") == ""
+
+
+def test_stop_viewing_is_on_every_page_while_viewing_and_absent_otherwise(page) -> None:
+    assert page.locator("#stop-view").is_hidden()
+    page.locator("#table-rows tr").nth(0).locator("button").click()
+    page.wait_for_selector("#hive-view:not([hidden])")
+    page.click("#go-overview")
+    page.wait_for_selector("#overview:not([hidden])")
+    assert page.inner_text("#viewing-pill") == "正在看 bob" and page.locator("#stop-view").is_visible()
+    go_staff(page)
+    assert page.locator("#stop-view").is_visible()
+    page.click("#stop-view")
+    page.wait_for_selector("#viewing-pill", state="hidden")
+    assert page.locator("#stop-view").is_hidden() and page.fake.viewing is None
+    assert page.fake.posts("team/view")[-1] == {}
+    assert page.locator("#staff").is_visible()  # 在员工页点的，留在员工页
