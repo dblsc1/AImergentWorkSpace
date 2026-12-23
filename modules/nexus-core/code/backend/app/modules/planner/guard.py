@@ -26,6 +26,7 @@ from typing import Any
 
 from ... import config
 from . import audit
+from .before import before_of
 from .errors import ActorForgeryError, HighRiskDeniedError, UnknownClientTokenError
 
 SOURCE_AI = "ai"
@@ -154,11 +155,11 @@ def run_write(
     risk = high_risk_reason(op, changes)
     denial = denial_reason(actor, source, risk)
 
-    def _audit(outcome: str, object_id: str | None, reason: str | None) -> None:
+    def _audit(outcome: str, object_id: str | None, reason: str | None, before: dict | None = None) -> None:
         audit.record(
             actor=actor, source=source, op=op, object_type=object_type,
             object_id=object_id, high_risk=risk is not None,
-            outcome=outcome, changes=changes, reason=reason,
+            outcome=outcome, changes=changes, reason=reason, before=before,
         )
 
     if denial is not None:
@@ -166,14 +167,15 @@ def run_write(
         _audit(audit.OUTCOME_DENIED, entity_id, denial)
         raise HighRiskDeniedError(denial)
 
+    before = before_of(op, object_type, entity_id, changes)  # v2.69：设防之后、执行之前读（被拒的那条是 {}）
     try:
         result = action(_actor_argument(op, source, actor, body_actor))
     except Exception as exc:  # noqa: BLE001 —— 记完原样抛，不吞、不改语义
-        _audit(audit.OUTCOME_FAILED, entity_id, f"{type(exc).__name__}: {exc}")
+        _audit(audit.OUTCOME_FAILED, entity_id, f"{type(exc).__name__}: {exc}", before)
         raise
 
     object_id = entity_id
     if object_id is None and isinstance(result, dict):
         object_id = result.get("id")  # create：id 由系统生成，执行后才有
-    _audit(audit.OUTCOME_APPLIED, object_id, None)
+    _audit(audit.OUTCOME_APPLIED, object_id, None, before)
     return result

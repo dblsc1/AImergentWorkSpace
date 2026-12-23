@@ -92,6 +92,7 @@ def record(
     outcome: str,
     changes: dict | None = None,
     reason: str | None = None,
+    before: dict | None = None,
 ) -> dict:
     """追加一条审计记录，返回落库的那份（调用方一般不需要它，测试需要）。
 
@@ -117,6 +118,7 @@ def record(
         "outcome": outcome,
         "changes": summarize_changes(changes),
         "reason": reason,
+        "before": summarize_changes(before),  # v2.69；以前的记录没有这个字段，读出来是 {}（schemas.AuditEntryOut）
     }
     repo.append_audit(entry)
     return entry

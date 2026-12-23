@@ -14,7 +14,7 @@ from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from ...scope import caller
-from . import ignore, new_items, service, tier_items
+from . import decision_audit, ignore, new_items, service, tier_items
 from ..planner.errors import ForbiddenError
 from .ignore_router import is_human
 from .proposals import MAX_NAME
@@ -192,9 +192,9 @@ def listing(status: Literal["pending", "all"] = "pending", limit: Annotated[int,
 
 @router.post("/{itemId}/approve", dependencies=[Depends(human)])
 def approve(itemId: str, request: Request, body: Annotated[ApproveIn | None, Body()] = None) -> dict:  # noqa: N803 —— 路径参数名即契约
-    return new_items.approve(itemId, request, True, body.edit if body else None)
+    return decision_audit.approve_proposal(itemId, request, body.edit if body else None)
 
 
 @router.post("/{itemId}/reject", dependencies=[Depends(human)])
-def reject(itemId: str) -> dict:  # noqa: N803
-    return new_items.reject(itemId, True)
+def reject(itemId: str, request: Request) -> dict:  # noqa: N803
+    return decision_audit.reject_proposal(itemId, request)
