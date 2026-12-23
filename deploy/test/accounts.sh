@@ -109,6 +109,27 @@ if [ -n "${HONEYCOMB_ADMIN_BASE:-}" ]; then
   check "bob 在员工端口导入不了（预演也不行）" "$(code -b "$BB" "${J[@]}" -d '{}' "$BASE/api/core/restore?dryRun=true")" 403
   check "bob 自带 X-Nexus-Port: admin 也导入不了" "$(code -b "$BB" -H 'X-Nexus-Port: admin' "${J[@]}" -d '{}' "$BASE/api/core/restore?dryRun=true")" 403
   check "alice 在管理端口过得了这两道关（空体被后面的字段校验拒：422）" "$(code -b "$AA" "${J[@]}" -d '{}' "$ADM/api/core/restore?dryRun=true")" 422
+
+  # ── 员工删掉的留给管理员（nexus-core v2.68 + auth.gate v1.12）。alice 还在看 bob ──
+  PL=api/core/planner
+  jid() { python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))' 2>/dev/null || true; }
+  BZ=$("${C[@]}" -b "$BB" "${J[@]}" -d '{"name":"bob-删除演示"}' "$BASE/$PL/zones" | jid)
+  BP=$("${C[@]}" -b "$BB" "${J[@]}" -d "{\"zoneId\":\"$BZ\",\"name\":\"bob-删除演示项目\"}" "$BASE/$PL/projects" | jid)
+  BT=$("${C[@]}" -b "$BB" "${J[@]}" -d "{\"projectId\":\"$BP\",\"name\":\"bob-被删的任务\"}" "$BASE/$PL/tasks" | jid)
+  check "bob 建出一个任务" "$([ -n "$BT" ] && echo yes || echo no)" yes
+  check "bob 在员工端口删掉它" "$(code -b "$BB" -X DELETE "$BASE/$PL/tasks/$BT")" 204
+  check "bob 自己的任务清单里没有它了" "$("${C[@]}" -b "$BB" "$BASE/$PL/tasks" | grep -c "$BT" || true)" 0
+  check "bob 在员工端口看不到被删的清单（403）" "$(code -b "$BB" "$BASE/$PL/deleted")" 403
+  check "bob 自带 X-Nexus-Port: admin 也看不到" "$(code -b "$BB" -H 'X-Nexus-Port: admin' "$BASE/$PL/deleted")" 403
+  check "bob 自带 X-Nexus-Port: admin 也恢复不了" \
+    "$(code -b "$BB" -H 'X-Nexus-Port: admin' "${J[@]}" -d "{\"objectType\":\"tasks\",\"objectId\":\"$BT\"}" "$BASE/$PL/deleted/restore")" 403
+  check "bob 自带 X-Nexus-Port: admin 也清除不了" \
+    "$(code -b "$BB" -H 'X-Nexus-Port: admin' "${J[@]}" -d "{\"objectType\":\"tasks\",\"objectId\":\"$BT\"}" "$BASE/$PL/deleted/purge")" 403
+  check "alice 在管理端口看得到这个任务" \
+    "$("${C[@]}" -b "$AA" "$ADM/$PL/deleted" | python3 -c 'import json,sys; print([i["name"] for i in json.load(sys.stdin)["items"] if i["objectId"]=="'"$BT"'"])')" "['bob-被删的任务']"
+  check "alice 在管理端口恢复它" "$(code -b "$AA" "${J[@]}" -d "{\"objectType\":\"tasks\",\"objectId\":\"$BT\"}" "$ADM/$PL/deleted/restore")" 200
+  check "bob 又看得到这个任务" "$("${C[@]}" -b "$BB" "$BASE/$PL/tasks" | grep -c "$BT" || true)" 1
+  check "carol 的任务里没有 bob 的这个任务" "$("${C[@]}" -b "$A" "$BASE/$PL/tasks" | grep -c "$BT" || true)" 0
 fi
 
 [ "$fail" = 0 ] && echo "✅ 多账号全部通过" || { echo "❌ 有失败"; exit 1; }
