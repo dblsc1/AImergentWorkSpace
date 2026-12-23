@@ -2633,7 +2633,8 @@ def test_admin_side_viewing_follows_v16_and_v17_through_admin_cookies(ports, use
 
 
 ADMIN_PORT_WRITES = [("PUT", "/api/core/agents/private-folders/allowed"), ("POST", "/api/core/agents/private-folders/decision"),
-                     ("POST", "/api/core/restore")]
+                     ("POST", "/api/core/restore"), ("POST", "/api/core/planner/deleted/restore"),
+                     ("POST", "/api/core/planner/deleted/purge")]  # v1.12 多了后两处
 
 
 def _viewing_bob(stub, side, users):
@@ -2656,7 +2657,12 @@ def test_admin_only_writes_are_allowed_only_on_the_admin_side_while_viewing(port
                 ("POST", "/api/core/Restore"), ("POST", "/api/core/%72estore"), ("POST", "//api/core/restore"),
                 ("POST", "/api/core/agents/private-folders"), ("POST", "/api/core/agents/private-folders/withdraw"),
                 ("POST", "/api/core/agents/private-usage"), ("PUT", "/api/core/agents/private-folders/allowed/"),
-                ("POST", "/api/core/agents/private-folders/decision/x"), ("DELETE", "/api/core/agents/private-folders/allowed")]
+                ("POST", "/api/core/agents/private-folders/decision/x"), ("DELETE", "/api/core/agents/private-folders/allowed"),
+                ("PUT", "/api/core/planner/deleted/restore"), ("DELETE", "/api/core/planner/deleted/purge"),
+                ("POST", "/api/core/planner/deleted"), ("POST", "/api/core/planner/deleted/"), ("POST", "/api/core/planner/deleted/restore/"),
+                ("POST", "/api/core/planner/deleted/restore/x"), ("POST", "/api/core/planner/Deleted/purge"),
+                ("POST", "/api/core/planner/%64eleted/purge"), ("POST", "//api/core/planner/deleted/purge"),
+                ("POST", "/api/core/planner/deleted/purge/x"), ("POST", "/api/core/planner/tasks")]
     for method, uri in refused:
         assert _check(ports, ADMIN_SIDE, both, method, uri)[0] == 403, (method, uri)
     # 没在看成员：管理端口上也不放

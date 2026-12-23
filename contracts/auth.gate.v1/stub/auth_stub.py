@@ -761,11 +761,13 @@ MEMBER_SETTINGS_WRITES = frozenset({
 })
 
 
-#: v1.11：只在**管理端口**上、管理员看着成员时另放行的三处写入——只能由管理员做的事（后端凭网关的 X-Nexus-Port 再把一道关）。
+#: v1.11（v1.12 加了后两处删掉的东西的恢复与清除）：只在**管理端口**上、管理员看着成员时另放行的写入——只能由管理员做的事（后端凭网关的 X-Nexus-Port 再把一道关）。
 ADMIN_PORT_MEMBER_WRITES = frozenset({
     ("PUT", "api/core/agents/private-folders/allowed"),     # 这个成员能不能有私人文件夹
     ("POST", "api/core/agents/private-folders/decision"),   # 批准 / 拒绝一个私人文件夹
     ("POST", "api/core/restore"),                           # 导入数据（快照恢复）
+    ("POST", "api/core/planner/deleted/restore"),           # v1.12：恢复员工删掉的分区、项目、任务
+    ("POST", "api/core/planner/deleted/purge"),             # v1.12：真正清除员工删掉的
 })
 
 
