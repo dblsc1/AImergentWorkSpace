@@ -116,6 +116,24 @@ def test_a_refused_decision_leaves_no_row(client):
     assert _decisions("approve") == []
 
 
+def test_an_unknown_client_token_does_not_refuse_a_reject_and_is_recorded_as_unverified(client):
+    """「不要」本来不看来源凭据头：留痕不许多出一道 403。"""
+    zone, _, _ = tree(client)
+    prop = _project_proposal(client, zone["id"])
+    assert client.post(f"{PROPOSALS}/{prop['id']}/reject", headers={"X-Nexus-Client-Token": "bogus"}).status_code == 200
+    (row,) = _decisions("reject")
+    assert row["source"] == "unverified"
+
+
+def test_a_decision_that_went_through_is_not_turned_into_a_500_when_its_row_cannot_be_written(client, monkeypatch):
+    zone, _, _ = tree(client)
+    prop = _project_proposal(client, zone["id"])
+    monkeypatch.setattr("app.modules.activity.decision_audit._proposal_name", lambda d: 1 / 0)
+    assert client.post(f"{PROPOSALS}/{prop['id']}/approve").status_code == 200
+    assert _decisions("approve") == []
+    assert client.get(PROPOSALS, params={"status": "all"}).json()["projects"][0]["status"] == "accepted"
+
+
 # ───────────────────────────── 报告的批准和不要
 
 def _two_items(client, seeded, extra=0):

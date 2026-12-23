@@ -298,8 +298,7 @@ def delete_zone(zone_id: str) -> None:
     remaining = repo.count_children("projects", "zoneId", zone_id)
     if remaining:
         raise HasChildrenError(f"分区 {zone_id!r} 下还有 {remaining} 个项目——不做级联删除，先清空再删")
-    deleted.keep_if_employee("zones", zone)  # v2.68：员工一边删的，留一份给管理员
-    repo.delete_by_id("zones", zone_id)
+    deleted.delete_keeping_a_copy("zones", zone)  # v2.68：员工一边删的，留一份给管理员
 
 
 def delete_project(project_id: str) -> None:
@@ -316,8 +315,7 @@ def delete_project(project_id: str) -> None:
     remaining = sum(1 for t in repo.list_tasks(project_id) if not unclassified.is_bucket(t))
     if remaining:
         raise HasChildrenError(f"项目 {project_id!r} 下还有 {remaining} 个任务——不做级联删除，先清空再删")
-    deleted.keep_if_employee("projects", project)  # v2.68（未分类桶不留，恢复项目后按需重建）
-    repo.delete_by_id("projects", project_id)
+    deleted.delete_keeping_a_copy("projects", project)  # v2.68（未分类桶不留，恢复项目后按需重建）
     # 先删项目、再清桶：并发的「取或建」插完桶会回头看项目还在不在（unclassified.create），两头合起来不留孤儿
     for task in repo.list_tasks(project_id):
         if unclassified.is_bucket(task):
@@ -337,5 +335,4 @@ def delete_task(task_id: str) -> None:
         raise HasChildrenError(
             f"任务 {task_id!r} 被 {len(dependents)} 个任务依赖（{names}）——先解除依赖再删"
         )
-    deleted.keep_if_employee("tasks", task)  # v2.68
-    repo.delete_by_id("tasks", task_id)
+    deleted.delete_keeping_a_copy("tasks", task)  # v2.68

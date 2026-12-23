@@ -57,6 +57,46 @@ def test_delete_that_cannot_keep_does_not_delete(client, monkeypatch):
     assert db()["tasks"].find_one({"id": task["id"]}) is not None
 
 
+def test_the_kept_copy_is_what_was_really_deleted_when_a_change_lands_in_between(client, monkeypatch):
+    """留和删之间对象又被改了（并发的 PATCH）：留下的是真正删掉的那份，不是改之前读到的。"""
+    from app.modules.planner import repo  # noqa: PLC0415
+
+    _, _, (task,) = tree(client)
+    real, calls = repo.keep_deleted, []
+
+    def keep_then_a_patch_lands(object_type, doc, at):
+        real(object_type, doc, at)
+        if not calls:
+            db()["tasks"].update_one({"id": task["id"]}, {"$set": {"name": "删之前刚改的名字"}})
+        calls.append(doc["name"])
+
+    monkeypatch.setattr(repo, "keep_deleted", keep_then_a_patch_lands)
+    assert client.delete(f"{PLANNER}/tasks/{task['id']}", headers=EMP).status_code == 204
+    (row,) = kept()
+    assert row["document"]["name"] == "删之前刚改的名字" and calls == [task["name"], "删之前刚改的名字"]
+
+
+def test_two_deletes_of_the_same_object_at_once_do_not_fail_on_the_kept_copy(client, monkeypatch):
+    """同一个对象两个删除同时到：后到的 upsert 撞唯一索引，再来一次就是替换，不变成 500。"""
+    from pymongo.errors import DuplicateKeyError  # noqa: PLC0415
+
+    from app.modules.planner import repo  # noqa: PLC0415
+
+    _, _, (task,) = tree(client)
+    col, state = db()[repo.DELETED_COLLECTION], {"n": 0}
+    real = type(col).replace_one
+
+    def lose_the_race_once(self, *a, **k):
+        state["n"] += 1
+        if state["n"] == 1 and self.name == repo.DELETED_COLLECTION:
+            raise DuplicateKeyError("E11000")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(type(col), "replace_one", lose_the_race_once)
+    assert client.delete(f"{PLANNER}/tasks/{task['id']}", headers=EMP).status_code == 204
+    assert len(kept()) == 1 and state["n"] == 2
+
+
 def test_import_delete_op_keeps_a_copy_on_the_employee_port(client):
     zone, project, (task,) = tree(client)
     body = {"zones": [zone], "projects": [project], "tasks": [], "dryRun": True, "allowDelete": True}

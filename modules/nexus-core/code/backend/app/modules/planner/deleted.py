@@ -25,10 +25,16 @@ def require_admin_port() -> None:
         raise ForbiddenError("只有管理端口能做这件事")
 
 
-def keep_if_employee(object_type: str, doc: dict) -> None:
-    """员工一边的删除：被删的文档先原样存下来。存不进去就抛，调用方因此不删。"""
-    if caller().employee_port:
-        repo.keep_deleted(object_type, doc, datetime.now(timezone.utc).isoformat())
+def delete_keeping_a_copy(object_type: str, doc: dict) -> None:
+    """删掉 ``doc`` 这个对象。员工一边的先原样存一份：存不进去就抛，对象还在。
+    存和删之间它又被改过（并发的 PATCH）：以真正删掉的那份为准，再存一次。"""
+    employee = caller().employee_port
+    at = datetime.now(timezone.utc).isoformat()
+    if employee:
+        repo.keep_deleted(object_type, doc, at)
+    gone = repo.take_by_id(object_type, doc["id"])
+    if employee and gone is not None and gone != doc:
+        repo.keep_deleted(object_type, gone, at)
 
 
 def _name_of(object_type: str, object_id: str | None) -> str | None:

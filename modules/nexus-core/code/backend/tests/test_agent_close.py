@@ -119,7 +119,7 @@ def test_crash_between_mark_and_ingest_is_repaired_by_stop_retry(client, monkeyp
 
     run = _start(client, phase="working")
     real = events_service.ingest
-    monkeypatch.setattr(events_service, "ingest", lambda env: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(events_service, "ingest", lambda env, **_: (_ for _ in ()).throw(RuntimeError("boom")))
     with pytest.raises(RuntimeError):
         client.post(f"{AGENTS}/{run['runId']}/stop", json={"outcome": "failed"})
     doc = _db()["agent_runs"].find_one({"runId": run["runId"]})
@@ -139,7 +139,7 @@ def test_crash_leftover_is_repaired_by_timeout_sweep(client, monkeypatch):
 
     run = _start(client)
     real = events_service.ingest
-    monkeypatch.setattr(events_service, "ingest", lambda env: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(events_service, "ingest", lambda env, **_: (_ for _ in ()).throw(RuntimeError("boom")))
     with pytest.raises(RuntimeError):
         client.post(f"{AGENTS}/{run['runId']}/stop", json={"outcome": "cancelled"})
     monkeypatch.setattr(events_service, "ingest", real)

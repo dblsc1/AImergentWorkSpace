@@ -5169,7 +5169,7 @@ v2.13「窗口 ↔ 代理会话」的「归一化」对**窗口标题**（给了
 
 ### 删的时候留一份
 
-`DELETE /api/core/planner/{zones|projects|tasks}/{id}`，以及走到同一个删除的别的写入（`POST import`、批准一条「删除」提议）：请求从员工一边来（带了 `X-Nexus-Port` 但不算管理端口）时，校验、状态码、对 `zones` / `projects` / `tasks` 的效果都和以前一样，只是被删的那份文档先原样存进集合 `planner_deleted`：`{user, objectType, objectId, document, deletedAt}`，`(user, objectType, objectId)` 唯一。存不进去就不删（对象还在）。
+`DELETE /api/core/planner/{zones|projects|tasks}/{id}`，以及走到同一个删除的别的写入（`POST import`、批准一条「删除」提议）：请求从员工一边来（带了 `X-Nexus-Port` 但不算管理端口）时，校验、状态码、对 `zones` / `projects` / `tasks` 的效果都和以前一样，只是被删的那份文档先原样存进集合 `planner_deleted`：`{user, objectType, objectId, document, deletedAt}`，`(user, objectType, objectId)` 唯一。存不进去就不删（对象还在）。存和删之间对象又被改过的，以真正删掉的那份为准。
 
 - 没有 `X-Nexus-Port` 头（单端口的部署）：照旧，什么也不留。
 - 随项目一起删的「未分类」时间桶不留：恢复项目以后它按需重建，id 不变。
@@ -5228,7 +5228,7 @@ v2.13「窗口 ↔ 代理会话」的「归一化」对**窗口标题**（给了
 }
 ```
 
-没办成的不记。批准带出来的建对象、改对象、删对象照旧各有自己的一条。`op` 的取值因此多 `approve` / `reject` / `purge`（v2.68），`objectType` 多 `proposals` / `reports`；`restore` 的 `objectType` 除了 `snapshot`（v1.9）还可以是 `zones` / `projects` / `tasks`（v2.68）。
+没办成的不记。这一条记不上（写库出错）不影响已经办成的决定，只留服务端日志；来源凭据头认不出的按 `unverified` 记，不因此拒绝。批准带出来的建对象、改对象、删对象照旧各有自己的一条。`op` 的取值因此多 `approve` / `reject` / `purge`（v2.68），`objectType` 多 `proposals` / `reports`；`restore` 的 `objectType` 除了 `snapshot`（v1.9）还可以是 `zones` / `projects` / `tasks`（v2.68）。
 
 ## v0.6：最近一次上报的时刻（v2.70，追加式）
 

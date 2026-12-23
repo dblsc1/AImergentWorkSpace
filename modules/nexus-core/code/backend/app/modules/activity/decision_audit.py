@@ -6,16 +6,29 @@
 
 from __future__ import annotations
 
+import logging
+
 from ...tenant import current as current_tenant
 from ..planner import audit, guard
 from . import new_items, reports, reports_repo
 
 _WINDOW_NAME_FALLBACK = "这些窗口"
+log = logging.getLogger("uvicorn.error")
 
 
-def _record(source: str, op: str, object_type: str, object_id: str, kind: str, name: str, before_status: str) -> None:
-    audit.record(actor="human", source=source, op=op, object_type=object_type, object_id=object_id, high_risk=False,
-                 outcome=audit.OUTCOME_APPLIED, changes={"kind": kind, "name": name}, before={"status": before_status})
+def _record(request, op: str, object_type: str, object_id: str, kind: str, name_of, before_status: str) -> None:
+    """决定已经办成了才到这里：这一条记不上（取名、认来源、写库出错）只留日志，不许把办成的决定变成 500。
+    来源认不出按 ``unverified`` 记——批准 / 不要本来不看这个凭据头，不能因为要留痕多出一道 403。"""
+    try:
+        try:
+            source = guard.resolve_source(request.headers)
+        except Exception:  # noqa: BLE001
+            source = guard.SOURCE_UNVERIFIED
+        audit.record(actor="human", source=source, op=op, object_type=object_type, object_id=object_id,
+                     high_risk=False, outcome=audit.OUTCOME_APPLIED,
+                     changes={"kind": kind, "name": name_of()}, before={"status": before_status})
+    except Exception:  # noqa: BLE001
+        log.exception("批准 / 不要的审计没记上：%s %s/%s", op, object_type, object_id)
 
 
 # ------------------------------------------------ 提议
@@ -37,20 +50,18 @@ def _proposal_name(d: dict) -> str:
 
 
 def approve_proposal(item_id: str, request, edit: dict | None) -> dict:
-    source = guard.resolve_source(request.headers)
     before = new_items._get(current_tenant(), item_id)  # noqa: SLF001
     out = new_items.approve(item_id, request, True, edit)
     if before is not None and before["status"] == "pending" and out["status"] == "accepted":
-        _record(source, audit.OP_APPROVE, "proposals", item_id, before["kind"], _proposal_name(before), "pending")
+        _record(request, audit.OP_APPROVE, "proposals", item_id, before["kind"], lambda: _proposal_name(before), "pending")
     return out
 
 
 def reject_proposal(item_id: str, request) -> dict:
-    source = guard.resolve_source(request.headers)
     before = new_items._get(current_tenant(), item_id)  # noqa: SLF001
     out = new_items.reject(item_id, True)
     if before is not None and before["status"] == "pending" and out["status"] == "rejected":
-        _record(source, audit.OP_REJECT, "proposals", item_id, before["kind"], _proposal_name(before), "pending")
+        _record(request, audit.OP_REJECT, "proposals", item_id, before["kind"], lambda: _proposal_name(before), "pending")
     return out
 
 
@@ -77,38 +88,34 @@ def _item_before(report_id: str, item_id: str) -> dict | None:
 
 
 def approve_report(report_id: str, request) -> dict:
-    source = guard.resolve_source(request.headers)
     before = reports_repo.get(current_tenant(), report_id)
     out = reports.approve_all(report_id, request)
     if before is not None and out["applied"] > 0:
-        _record(source, audit.OP_APPROVE, "reports", report_id, "report", before["summary"], before["status"])
+        _record(request, audit.OP_APPROVE, "reports", report_id, "report", lambda: before["summary"], before["status"])
     return out
 
 
 def reject_report(report_id: str, request) -> dict:
-    source = guard.resolve_source(request.headers)
     before = reports_repo.get(current_tenant(), report_id)
     out = reports.reject_report(report_id)
     if before is not None and before["status"] == "pending" and out["status"] == "rejected":
-        _record(source, audit.OP_REJECT, "reports", report_id, "report", before["summary"], "pending")
+        _record(request, audit.OP_REJECT, "reports", report_id, "report", lambda: before["summary"], "pending")
     return out
 
 
 def approve_report_item(report_id: str, item_id: str, task_id: str | None, project_id: str | None, request) -> dict:
-    source = guard.resolve_source(request.headers)
     before = _item_before(report_id, item_id)
     out = reports.approve_item(report_id, item_id, task_id, project_id, request)
     if before is not None and before["status"] in reports_repo.OPEN and out["status"] == "applied":
-        _record(source, audit.OP_APPROVE, "reports", f"{report_id}/{item_id}", before["kind"],
-                _item_name(current_tenant(), before), before["status"])
+        _record(request, audit.OP_APPROVE, "reports", f"{report_id}/{item_id}", before["kind"],
+                lambda: _item_name(current_tenant(), before), before["status"])
     return out
 
 
 def reject_report_item(report_id: str, item_id: str, request) -> dict:
-    source = guard.resolve_source(request.headers)
     before = _item_before(report_id, item_id)
     out = reports.reject_item(report_id, item_id)
     if before is not None and before["status"] != "rejected" and out["status"] == "rejected":
-        _record(source, audit.OP_REJECT, "reports", f"{report_id}/{item_id}", before["kind"],
-                _item_name(current_tenant(), before), before["status"])
+        _record(request, audit.OP_REJECT, "reports", f"{report_id}/{item_id}", before["kind"],
+                lambda: _item_name(current_tenant(), before), before["status"])
     return out
