@@ -5179,8 +5179,9 @@ v2.13「窗口 ↔ 代理会话」的「归一化」对**窗口标题**（给了
 
 下面三个接口**只在管理端口**，别处一律 `403`（先看哪一边，再看体）。
 
-- `GET /api/core/planner/deleted` → `200 {"total", "items": [...]}`，按 `deletedAt` 从新到旧，最多 500 项。每项 `{"objectType", "objectId", "name", "parentId", "parentName", "deletedAt"}`：
+- `GET /api/core/planner/deleted` → `200 {"total", "items": [...]}`，按 `deletedAt` 从新到旧，最多 500 项。每项 `{"objectType", "objectId", "name", "parentId", "parentName", "deletedAt", "document"}`：
   - `objectType` 是 `zones` / `projects` / `tasks`；
+  - `document` 是留下的那份文档原样（同 `GET planner/{type}` 里一项的形状），页面要把它画回原来的位置时用；
   - `parentId` 是任务的 `projectId`、项目的 `zoneId`，分区为 `null`；
   - `parentName` 先在现有的对象里找，再在 `planner_deleted` 里找，都没有为 `null`。
 - `POST /api/core/planner/deleted/restore`，体 `{"objectType", "objectId"}`：把那份文档原样放回它的集合，并从 `planner_deleted` 里去掉。

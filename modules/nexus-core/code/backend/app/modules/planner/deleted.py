@@ -55,7 +55,7 @@ def listing() -> dict:
         parent_id = row["document"].get(up[1]) if up else None
         items.append({"objectType": row["objectType"], "objectId": row["objectId"], "name": row["document"]["name"],
                       "parentId": parent_id, "parentName": _name_of(up[0], parent_id) if up else None,
-                      "deletedAt": row["deletedAt"]})
+                      "deletedAt": row["deletedAt"], "document": row["document"]})
     return {"total": repo.count_deleted(), "items": items}
 
 

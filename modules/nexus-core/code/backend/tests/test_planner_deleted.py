@@ -170,7 +170,9 @@ def test_listing_shape_order_and_parent_names(client):
     assert [i["objectId"] for i in out["items"]] == [t2["id"], zone["id"], project["id"], task["id"]]  # deletedAt 新到旧
     by = {i["objectId"]: i for i in out["items"]}
     assert by[task["id"]] == {"objectType": "tasks", "objectId": task["id"], "name": task["name"], "parentId": project["id"],
-                              "parentName": project["name"], "deletedAt": by[task["id"]]["deletedAt"]}  # 上一级在留下的里
+                              "parentName": project["name"], "deletedAt": by[task["id"]]["deletedAt"],
+                              "document": db()["planner_deleted"].find_one({"objectId": task["id"]})["document"]}  # 上一级在留下的里
+    assert by[task["id"]]["document"]["projectId"] == project["id"] and "user" not in by[task["id"]]["document"]
     assert by[t2["id"]]["parentName"] == "活着的项目"  # 上一级在现有的里
     assert by[project["id"]]["parentId"] == zone["id"] and by[project["id"]]["parentName"] == zone["name"]
     assert by[zone["id"]]["parentId"] is None and by[zone["id"]]["parentName"] is None
