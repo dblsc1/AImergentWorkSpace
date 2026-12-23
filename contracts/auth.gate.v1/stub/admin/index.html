@@ -342,7 +342,7 @@
   function drawFolders() {
     var body = $("folder-rows"); body.textContent = "";
     $("pending-folders").hidden = folders.length === 0;
-    var names = {};
+    var names = Object.create(null);   // 账号 id 当键：不认 __proto__ 这类名字
     team.members.forEach(function (m) { names[m.id] = m.name; });
     folders.forEach(function (f) {
       var tr = document.createElement("tr");

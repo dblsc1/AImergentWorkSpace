@@ -140,3 +140,20 @@ def test_after_approval_the_employee_sees_approved_and_can_report_private_usage(
     body = {"date": datetime.now(timezone.utc).strftime("%Y-%m-%d"), "clientKey": "m1",
             "tokens": {"input": 5, "cachedInput": 0, "output": 0, "reasoningOutput": 0}}
     assert client.post("/api/core/agents/private-usage", json=body, headers=A).status_code == 200
+
+
+def test_a_failed_decision_leaves_the_requests_own_tenant_in_place(client):
+    """跨到别的租户里做决定，抛了错也要回到原来的租户：不然同一个请求后面的代码就落在别人名下。"""
+    from app import scope, tenant  # noqa: PLC0415
+    from app.modules.planner.errors import NotFoundError  # noqa: PLC0415
+    from app.modules.private_folders import service  # noqa: PLC0415
+
+    port = scope._current.set(scope.Caller(None, False, False, True, False))  # noqa: SLF001 —— 管理端口
+    here = tenant._current.set("ch_admin")  # noqa: SLF001
+    try:
+        with pytest.raises(NotFoundError):
+            service.decide_in_tenant("ch_someone", "0" * 8, "approved")
+        assert tenant.current() == "ch_admin"
+    finally:
+        tenant._current.reset(here)  # noqa: SLF001
+        scope._current.reset(port)  # noqa: SLF001
