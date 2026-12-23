@@ -5161,6 +5161,83 @@ v2.13「窗口 ↔ 代理会话」的「归一化」对**窗口标题**（给了
 
 代码：`scope.Caller.employee_port`、`restore/router.py` 的 `_not_from_the_employee_port`。
 
+## v0.6：员工删掉的分区、项目、任务留给管理员（v2.68，追加式）
+
+仓主的设计第 4 节第 1 条（2026-12-23）：「员工删除后，自己的页面上不再显示，管理员仍能看到，标着『员工已删除』，也能恢复。真正清除只能由管理员做。」
+
+哪一边、谁是管理员，判法同 v2.66（`X-Nexus-Port`）。
+
+### 删的时候留一份
+
+`DELETE /api/core/planner/{zones|projects|tasks}/{id}`，以及走到同一个删除的别的写入（`POST import`、批准一条「删除」提议）：请求从员工一边来（带了 `X-Nexus-Port` 但不算管理端口）时，校验、状态码、对 `zones` / `projects` / `tasks` 的效果都和以前一样，只是被删的那份文档先原样存进集合 `planner_deleted`：`{user, objectType, objectId, document, deletedAt}`，`(user, objectType, objectId)` 唯一。存不进去就不删（对象还在）。
+
+- 没有 `X-Nexus-Port` 头（单端口的部署）：照旧，什么也不留。
+- 随项目一起删的「未分类」时间桶不留：恢复项目以后它按需重建，id 不变。
+- 员工一边读不到这个集合，也没有写它的接口。它不随 `export`、不随 `restore`，随清空。
+
+### 管理员看、恢复、清除
+
+下面三个接口**只在管理端口**，别处一律 `403`（先看哪一边，再看体）。
+
+- `GET /api/core/planner/deleted` → `200 {"total", "items": [...]}`，按 `deletedAt` 从新到旧，最多 500 项。每项 `{"objectType", "objectId", "name", "parentId", "parentName", "deletedAt"}`：
+  - `objectType` 是 `zones` / `projects` / `tasks`；
+  - `parentId` 是任务的 `projectId`、项目的 `zoneId`，分区为 `null`；
+  - `parentName` 先在现有的对象里找，再在 `planner_deleted` 里找，都没有为 `null`。
+- `POST /api/core/planner/deleted/restore`，体 `{"objectType", "objectId"}`：把那份文档原样放回它的集合，并从 `planner_deleted` 里去掉。
+  - 它的上一级（任务的项目、项目的分区）现在不在、但在 `planner_deleted` 里：先恢复上一级，一直往上；
+  - 上一级两处都没有：`409`，点名是哪一个，什么也不恢复；
+  - 恢复的任务，`dependsOn` 里已经不存在的 id 去掉；
+  - 同一个 id 现在又有了：`409`，什么也不恢复；
+  - 整条链先查完、再动手写；
+  - 响应 `200 {"restored": [{"objectType", "objectId", "name"}, ...]}`，上一级在前；
+  - 不认识的 `(objectType, objectId)`：`404`。
+- `POST /api/core/planner/deleted/purge`，体 `{"objectType", "objectId"}`：把留的那份去掉，回 `204`，之后恢复不了。不认识的 `404`。
+- 体里多余的字段一律 `422`。恢复的每个对象、清除的那一个各留一条审计（`op` 为 `restore` / `purge`，`objectType` 是那一种，`objectId` 是它的 id，`actor` 为 `human`）。
+
+## v0.6：改动记录带上改之前的值，批准和不要也留一条（v2.69，追加式）
+
+仓主的设计第 4 节第 2 条：「员工改动要留痕。改名、移动、改归属、批准和不要，管理员在『改动记录』里看得到时间、改之前和改之后。」
+
+### `before`
+
+`planner_audit` 的每条记录多一个字段 `before`，`GET /api/core/planner/audit` 一并回出；以前的记录没有这个字段，读出来是 `{}`。
+
+| `op` | `before` |
+|---|---|
+| `update` | `changes` 里出现的每个键在这次写入之前的值（截断、脱敏同 `changes`） |
+| `delete` | 删之前的名字和上一级：分区 `{"name"}`，项目 `{"name", "zoneId"}`，任务 `{"name", "projectId"}` |
+| 其余 | `{}` |
+
+对象不存在时是 `{}`。`before` 在设防之后、执行之前读：被 `403` 拒掉的那一条是 `{}`（不让它变成 id 探测器）。
+
+### 批准和不要
+
+人对 `activity` 里的一条提议、一份 AI 报告（整份，或其中一项）点「批准」或「不要」，办成了的各留一条：
+
+```jsonc
+{
+  "op":         "approve",            // approve | reject
+  "objectType": "proposals",          // proposals | reports
+  "objectId":   "<提议的 id；报告的 id；报告里的一项是 <报告 id>/<项 id>>",
+  "actor":      "human",
+  "highRisk":   false,
+  "outcome":    "applied",
+  "changes":    {"kind": "<这条提议或这一项的种类>", "name": "<它的名字或页面上那句话>"},
+  "before":     {"status": "pending"},
+  "reason":     null
+}
+```
+
+没办成的不记。批准带出来的建对象、改对象、删对象照旧各有自己的一条。`op` 的取值因此多 `approve` / `reject` / `purge`（v2.68），`objectType` 多 `proposals` / `reports`；`restore` 的 `objectType` 除了 `snapshot`（v1.9）还可以是 `zones` / `projects` / `tasks`（v2.68）。
+
+## v0.6：最近一次上报的时刻（v2.70，追加式）
+
+仓主的设计第 4 节第 5 条：员工网页顶上写「已同步到管理员，最近一次 14:32」。
+
+- `GET /api/core/agents/last-report` → `200 {"at": "<ISO 8601，UTC>"}`：这个租户最近一次上报**被收下**的服务端时刻；从没收到过，`at` 为 `null`。读要 `read` 范围。
+- 算上报的：`POST agents/start`、`POST agents/{runId}/phase`、`/stop`、`/heartbeat`、`/usage`、`POST agents/private-usage`，回 `2xx` 的那些。
+- 集合 `agent_report_latest`（`{user, at}`，一个租户一条，只增不减）。不随 `export`、不随 `restore`，随清空。
+
 ## 变更记录
 
 见 `module_docs/contract-changelog.md`（从本文件拆出，只记历史不含规范）。
