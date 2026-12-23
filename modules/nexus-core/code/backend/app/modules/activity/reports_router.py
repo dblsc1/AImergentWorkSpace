@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
-from . import reports, service
+from . import decision_audit, reports, service
 
 
 def _human_only(request: Request) -> None:
@@ -62,23 +62,23 @@ def get_report(reportId: str, resolve: bool = True) -> dict:  # noqa: N803 â€”â€
 
 @router.post("/{reportId}/approve")
 def approve(reportId: str, request: Request) -> dict:  # noqa: N803
-    return reports.approve_all(reportId, request)
+    return decision_audit.approve_report(reportId, request)
 
 
 @router.post("/{reportId}/reject")
-def reject(reportId: str) -> dict:  # noqa: N803
-    return reports.reject_report(reportId)
+def reject(reportId: str, request: Request) -> dict:  # noqa: N803
+    return decision_audit.reject_report(reportId, request)
 
 
 @router.post("/{reportId}/items/{itemId}/approve")
 def approve_item(reportId: str, itemId: str, request: Request, body: RetargetIn | None = None) -> dict:  # noqa: N803
     body = body or RetargetIn()
-    return reports.approve_item(reportId, itemId, body.taskId, body.projectId, request)
+    return decision_audit.approve_report_item(reportId, itemId, body.taskId, body.projectId, request)
 
 
 @router.post("/{reportId}/items/{itemId}/reject")
-def reject_item(reportId: str, itemId: str) -> dict:  # noqa: N803
-    return reports.reject_item(reportId, itemId)
+def reject_item(reportId: str, itemId: str, request: Request) -> dict:  # noqa: N803
+    return decision_audit.reject_report_item(reportId, itemId, request)
 
 
 @router.post("/{reportId}/items/{itemId}/split")

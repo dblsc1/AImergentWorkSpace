@@ -166,6 +166,7 @@ class AuditEntryOut(_Out):
     highRisk: bool = False
     outcome: str
     changes: dict[str, Any] = Field(default_factory=dict)
+    before: dict[str, Any] = Field(default_factory=dict)  # v2.69：以前的记录没有，读出来是 {}
     reason: str | None = None
 
 

@@ -160,7 +160,7 @@ def _finish(snap: dict) -> tuple[dict, bool]:
         "data": data,
         "flags": [],
     }
-    result = events_service.ingest(envelope)
+    result = events_service.ingest(envelope, internal=True)  # 服务端自己组的（v2.71：员工一边的公开入口不收这一种）
     if result.rejected:
         # 自己组的信封被自己的校验拒了 = 实现 bug，响亮失败，不吞
         raise RuntimeError(f"agents 组装的信封未过事件校验：{result.rejected[0].reason}")

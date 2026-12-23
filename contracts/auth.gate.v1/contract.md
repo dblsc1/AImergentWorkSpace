@@ -1,6 +1,8 @@
 # auth.gate.v1 —— 一道登录门（开放契约）
 
-> **契约 id**：`auth.gate.v1`。**当前版本 v1.11**（2026-12-23，纯追加，见文末变更记录）。
+> **契约 id**：`auth.gate.v1`。**当前版本 v1.12**（2026-12-23，纯追加，见文末变更记录）。
+>
+> **v1.12**：管理端口上，管理员看着成员时再多放行两处：恢复、清除员工删掉的分区、项目、任务（`POST api/core/planner/deleted/restore`、`…/purge`）。见「管理端口：只能由管理员做的写入」节。
 >
 > **v1.11**：管理端口上，管理员看着成员时多放行三处只能由管理员做的写入（私人文件夹的开关与批准、导入数据）。见「管理端口：只能由管理员做的写入」节。
 >
@@ -595,6 +597,15 @@ v1.7 放行的三处是「替成员改设置」，成员自己也能改。这一
 - 后端自己还凭网关的 `X-Nexus-Port` 再判一次「这是不是从管理端口来的」（`contracts/gateway.v1` 第十三节）；两道关各管各的，少了哪一道都不放。
 - 表外的写入照旧 `403`。三条不变量照旧成立。
 
+**v1.12（追加）**：同一张表再多两处，规矩全同上——nexus-core v2.68 的「员工删掉的留给管理员」：
+
+| 方法（`X-Original-Method`） | 路径（`X-Original-URI` 里 `?` 之前的部分） | 是什么 |
+|---|---|---|
+| `POST` | `<前缀>api/core/planner/deleted/restore` | 把员工删掉的分区、项目、任务恢复回他名下 |
+| `POST` | `<前缀>api/core/planner/deleted/purge` | 真正清除员工删掉的那一个 |
+
+`GET api/core/planner/deleted`（看清单）是读，管理员看着成员时本来就按 v1.6 的只读放行，不在表里。
+
 代码：`ADMIN_PORT_MEMBER_WRITES`、`_listed_write`、`_member_view_answer`、`_verify_admin_port`。
 
 ## 消费方怎么接
@@ -831,6 +842,7 @@ docker compose exec auth python /app/auth_stub.py revoke-token 0000000000000000 
 | 2026-09-17 | v1 首版。契约文本从 `stub/auth_stub.py` 的实际行为反推得出 |
 | 2026-09-23 | 站点前缀（`contracts/gateway.v1` 第七节）：cookie `Path` 从固定 `/` 改为站点前缀（缺省仍是 `/`，未挂子路径的部署零变化）；占位实现加 `AUTH_BASE_PATH`；自带登录页从自己的地址推前缀，`next` 只接受前缀内地址 |
 | 2026-09-23 | **v1.1（纯追加）**：verify 的 `204` 可带 `X-Nexus-Tenant`，可回 `403`（登录了但没有可用租户）；新增 `GET /api/auth/me`，冻结最小形状 `{ok, user:{id, name}}`，`user.id` 等于 verify 的租户；login 请求体可带 `username`；login 可回 `429`；health 可带 `accounts` / `sharedPassword`；换实现清单加多用户与限次两条；安全约定加「只存哈希」「限次按网关看到的对端算」。占位实现加账号+密码（scrypt、账号文件、命令行管理、改密码/删账号作废会话），共享口令模式行为不变。引用改为按函数名，不再按行号 |
+| 2026-12-23 | **v1.12（纯追加，契约先行）**：管理端口上、管理员看着成员时再多放行两处——`POST api/core/planner/deleted/restore`、`POST api/core/planner/deleted/purge`（仓主 2026-12-23 设计第 4 节第 1 条：员工删掉的东西留给管理员，管理员能恢复、能真正清除）。规矩同 v1.11，不在管理端口上不放行。见「管理端口：只能由管理员做的写入」节 |
 | 2026-12-23 | **v1.11（纯追加，契约先行）**：管理端口上、管理员看着成员时多放行三处只能由管理员做的写入——`PUT api/core/agents/private-folders/allowed`、`POST api/core/agents/private-folders/decision`（仓主 2026-12-22：私人文件夹「管理员批准，看完整路径」）、`POST api/core/restore`（导入数据只留在管理端口）。不在管理端口上不放行。见「管理端口：只能由管理员做的写入」节 |
 | 2026-12-23 | **v1.10（纯追加，契约先行）**：管理端口与员工端口（仓主 2026-12-22 批准两端口设计与 `/admin/`、`8831`、`HONEYCOMB_ADMIN_BIND` 三个名字）。网关在每个请求上带 `X-Nexus-Port`；管理员账号（`AUTH_TEAM_ADMINS`）只在管理端口可用、员工账号只在员工端口可用；管理端口的会话 cookie 改名 `cockpit_admin_session`；登错端口回 `403 admin_account` / `employee_account`；`team*` 接口在员工端口 `404`、`tokens*` 在管理端口 `404`。不带端口头时与 v1.9 完全一样。见「管理端口与员工端口」节 |
 | 2026-12-23 | **v1.9（纯追加，契约先行）**：首次登录必须改密码（仓主 2026-12-23）。账号多一个 `mustChangePassword` 标记：网页建账号、管理员重设、命令行 `--must-change` 置上，自己改密码成功去掉；有标记时 login 照旧、`me` 多回 `mustChangePassword: true`、会话 cookie 与设备令牌过不了 verify（`401`）、`tokens` / `team` 各端点 `403 password_change_required`；`POST api/auth/password` 对所有账号新增 `422 same_password`；登录页多一个改密码表单。没有标记的账号响应与 v1.8 逐字节相同。三条不变量不变。见「首次登录必须改密码」节 |

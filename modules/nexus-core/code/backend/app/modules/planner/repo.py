@@ -164,6 +164,50 @@ def delete_by_id(collection: str, doc_id: str) -> bool:
     return get_db()[collection].delete_one({**scope(), "id": doc_id}).deleted_count == 1
 
 
+# ── 员工删掉的留一份 planner_deleted（契约 v2.68） ────────────────
+
+DELETED_COLLECTION = "planner_deleted"
+
+
+def keep_deleted(object_type: str, doc: dict, deleted_at: str) -> None:
+    """被删的那份文档原样存起来（盖当前租户）。同一 (类型, id) 已有就换成这份。
+    两个请求同时删同一个对象，后到的 upsert 会撞唯一索引：再来一次就是替换。"""
+    for last_try in (False, True):
+        try:
+            get_db()[DELETED_COLLECTION].replace_one(
+                {**scope(), "objectType": object_type, "objectId": doc["id"]},
+                stamp({"objectType": object_type, "objectId": doc["id"], "document": doc, "deletedAt": deleted_at}),
+                upsert=True,
+            )
+            return
+        except DuplicateKeyError:
+            if last_try:
+                raise
+
+
+def get_deleted(object_type: str, object_id: str) -> dict | None:
+    return get_db()[DELETED_COLLECTION].find_one(
+        {**scope(), "objectType": object_type, "objectId": object_id}, _HIDE)
+
+
+def list_deleted(limit: int) -> list[dict]:
+    return list(get_db()[DELETED_COLLECTION].find(scope(), _HIDE).sort([("deletedAt", -1), ("_id", -1)]).limit(limit))
+
+
+def count_deleted() -> int:
+    return get_db()[DELETED_COLLECTION].count_documents(scope())
+
+
+def remove_deleted(object_type: str, object_id: str) -> bool:
+    return get_db()[DELETED_COLLECTION].delete_one(
+        {**scope(), "objectType": object_type, "objectId": object_id}).deleted_count == 1
+
+
+def take_by_id(collection: str, doc_id: str) -> dict | None:
+    """按 id 删除，回出真正被删的那份（本来就不在回 None）。"""
+    return get_db()[collection].find_one_and_delete({**scope(), "id": doc_id}, projection=_HIDE)
+
+
 def count_children(collection: str, parent_field: str, parent_id: str) -> int:
     """子对象计数（删除拒级联的 409 依据）。"""
     return get_db()[collection].count_documents({**scope(), parent_field: parent_id})
@@ -242,6 +286,7 @@ _TENANT_INDEXES = {
     "tasks": ("uniq_id", [("user", 1), ("id", 1)], "uniq_user_id"),
     "name_registry": ("uniq_name", [("user", 1), ("name", 1)], "uniq_user_name"),
     "planner_audit": ("uniq_seq", [("user", 1), ("seq", -1)], "uniq_user_seq"),
+    DELETED_COLLECTION: ("uniq_none", [("user", 1), ("objectType", 1), ("objectId", 1)], "uniq_user_type_id"),
 }
 
 

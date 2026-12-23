@@ -17,7 +17,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from . import deps, inbox, repo, unclassified
+from . import deleted, deps, inbox, repo, unclassified
 from .actor import apply_actor_update, normalize_actor
 # 异常类真身在 errors.py（给 deps.py 用，避免互相 import 成环）；这里 import 顺带
 # 让 service.HasChildrenError 等历史调用点（main.py、测试）不用跟着改。
@@ -292,12 +292,13 @@ def update_task(task_id: str, fields: dict) -> dict:
 
 
 def delete_zone(zone_id: str) -> None:
-    if repo.get_zone(zone_id) is None:
+    zone = repo.get_zone(zone_id)
+    if zone is None:
         raise NotFoundError(f"分区不存在：{zone_id!r}")
     remaining = repo.count_children("projects", "zoneId", zone_id)
     if remaining:
         raise HasChildrenError(f"分区 {zone_id!r} 下还有 {remaining} 个项目——不做级联删除，先清空再删")
-    repo.delete_by_id("zones", zone_id)
+    deleted.delete_keeping_a_copy("zones", zone)  # v2.68：员工一边删的，留一份给管理员
 
 
 def delete_project(project_id: str) -> None:
@@ -305,7 +306,8 @@ def delete_project(project_id: str) -> None:
     互不混淆（v1.5 新增第二道：`p_inbox` 恒 409，触发条件是"这是收件箱"，
     不是"下面还有任务"——两种 409 复用同一个异常类，但别把判据合并进一个
     `if`，语义不同，只是外部表现相同）。"""
-    if repo.get_project(project_id) is None:
+    project = repo.get_project(project_id)
+    if project is None:
         raise NotFoundError(f"项目不存在：{project_id!r}")
     if inbox.is_protected_project(project_id):
         raise HasChildrenError(f"项目 {project_id!r} 是系统收件箱（捕捉落点），禁止删除")
@@ -313,7 +315,7 @@ def delete_project(project_id: str) -> None:
     remaining = sum(1 for t in repo.list_tasks(project_id) if not unclassified.is_bucket(t))
     if remaining:
         raise HasChildrenError(f"项目 {project_id!r} 下还有 {remaining} 个任务——不做级联删除，先清空再删")
-    repo.delete_by_id("projects", project_id)
+    deleted.delete_keeping_a_copy("projects", project)  # v2.68（未分类桶不留，恢复项目后按需重建）
     # 先删项目、再清桶：并发的「取或建」插完桶会回头看项目还在不在（unclassified.create），两头合起来不留孤儿
     for task in repo.list_tasks(project_id):
         if unclassified.is_bucket(task):
@@ -333,4 +335,4 @@ def delete_task(task_id: str) -> None:
         raise HasChildrenError(
             f"任务 {task_id!r} 被 {len(dependents)} 个任务依赖（{names}）——先解除依赖再删"
         )
-    repo.delete_by_id("tasks", task_id)
+    deleted.delete_keeping_a_copy("tasks", task)  # v2.68
