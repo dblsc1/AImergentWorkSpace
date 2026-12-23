@@ -1,3 +1,7 @@
+/* 管理员看着员工的蜂巢（body.is-viewing，hex-deleted.js 打上）：藏起会被拒的入口 */
+body.is-viewing #newZone, body.is-viewing #importData, body.is-viewing .pr-newslot { display: none !important; }
+.hs-lock { border: 0; margin: 0; padding: 0; min-width: 0; }
+.hs-lock:disabled { opacity: .6; }
 /* hive · 员工已删除（hex-deleted.js，hive.stage.v1「四十」）：灰着画，只用现有变量 */
 .hex-cell.is-deleted { opacity: .6; }
 .hex-cell.is-deleted.is-expanded { opacity: 1; }

@@ -340,10 +340,9 @@ def test_only_the_tokens_card_is_absent_while_an_admin_views_a_member(browser, b
         st.page.wait_for_selector('[data-card="tiers"]:not([hidden])')
         assert st.page.locator('[data-card="tokens"]').is_hidden()
         assert not [c for c in backend.calls if c[1].startswith("auth/tokens")]          # 没有请求令牌接口
-        # 三十八·7：其余三张卡照常能改（auth.gate v1.7 放行这几处写入，改的是成员的设置）
-        st.page.locator('label:has-text("可以直接施加窗口分类") input').check()
-        st.page.wait_for_function("() => document.querySelector('[data-key=\"agentDirect.windowsClassify\"]').checked && !document.querySelector('[data-key=\"agentDirect.windowsClassify\"]').disabled")
-        assert [c[:2] for c in backend.posts("core/activity/settings")] == [("PUT", "core/activity/settings")]
+        # 四十一·2：看着成员时这三张卡只能看（控件禁用，不再发写入；取代三十八·7 的写入部分）
+        assert st.page.locator('label:has-text("可以直接施加窗口分类") input').is_disabled()
+        assert backend.posts("core/activity/settings") == []
 
 
 def test_section_shows_when_me_fails(browser, base) -> None:  # noqa: F811  三十八·团队

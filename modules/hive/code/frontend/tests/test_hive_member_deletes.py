@@ -36,8 +36,8 @@ def _entry(seq: int, op: str, otype: str, oid: str, **over: Any) -> dict[str, An
 
 
 AUDIT = [
-    _entry(9, "update", "projects", "p_math", changes={"zoneId": "z_b"}, before={"zoneId": "z_a"}),
-    _entry(8, "update", "tasks", "t_p_math", actor="ai", changes={"projectId": "p_old"}, before={"projectId": "p_math"}),
+    _entry(9, "update", "projects", "p_math", changes={"zoneId": "z_b"}, before={"zoneId": "z_a", "name": "数学"}),
+    _entry(8, "update", "tasks", "t_p_math", actor="ai", changes={"projectId": "p_old"}, before={"projectId": "p_math", "name": "数学的任务"}),
     _entry(7, "update", "tasks", "t_p_math", changes={"name": EVIL}, before={"name": "数学的任务"}),
     _entry(6, "update", "tasks", "t_p_math", changes={"done": True}, before={"done": False}),
     _entry(5, "update", "tasks", "t_p_math", outcome="denied", changes={"name": "没成"}, before={}),
@@ -45,6 +45,8 @@ AUDIT = [
     _entry(3, "approve", "proposals", "pr1", changes={"kind": "task", "name": "提案甲"}),
     _entry(2, "reject", "reports", "r1", actor="ai", changes={"kind": "daily", "name": "报告乙"}),
     _entry(1, "snapshot", "snapshot", "s1"),
+    _entry(10, "purge", "tasks", "t_gone", before={"name": "清掉的任务", "projectId": "p_math"}),
+    _entry(11, "restore", "zones", "z_a"),
 ]
 
 
@@ -150,12 +152,14 @@ def test_change_log_filters_and_words_every_kind_with_names_for_ids(browser, bas
         _open_member(st)
         st.page.wait_for_selector(CHANGES_CARD + " .hs-item")
         assert _change_rows(st) == [
-            ["12-23 14:32", "人", "移动", "学习 → 制作"],                               # z_a / z_b：页面的树里的分区名
-            ["12-23 14:32", "AI", "改归属", "数学 → 旧项目"],                             # p_old 不在树里：从蜂巢上画着的已删除清单里找
-            ["12-23 14:32", "人", "改名", "数学的任务 → " + EVIL],
-            ["12-23 14:32", "人", "删除", "旧项目"],
+            ["12-23 14:32", "人", "移动", "项目 数学", "学习 → 制作"],                    # z_a / z_b：页面的树里的分区名
+            ["12-23 14:32", "AI", "改归属", "任务 数学的任务", "数学 → 旧项目"],             # p_old 不在树里：从蜂巢上画着的已删除清单里找
+            ["12-23 14:32", "人", "改名", "任务", "数学的任务 → " + EVIL],               # 改名行不重复名字
+            ["12-23 14:32", "人", "删除", "项目 旧项目"],
             ["12-23 14:32", "人", "批准", "提案甲"],
             ["12-23 14:32", "AI", "不要", "报告乙"],
+            ["12-23 14:32", "人", "彻底清除", "任务 清掉的任务"],
+            ["12-23 14:32", "人", "恢复", "分区 学习"],                                  # 没有 before.name：查树里的名字
         ]                                                                              # done、denied、snapshot 都没有
         assert st.page.locator("[data-card] img").count() == 0
         _shot(st, "cards-admin-viewing")
@@ -168,8 +172,8 @@ def test_change_log_shows_all_keys_of_one_entry_in_one_row_and_falls_back_to_the
     with open_stage(browser, base, width=1600, setup=setup) as st:
         _open_member(st)
         st.page.wait_for_selector(CHANGES_CARD + " .hs-item")
-        assert _change_rows(st) == [["12-23 14:32", "人", "改名、移动", "改名：A → B", "移动：学习 → z_nowhere"],
-                                     ["12-23 14:32", "人", "恢复", "→ t_unknown"]]
+        assert _change_rows(st) == [["12-23 14:32", "人", "改名、移动", "项目", "改名：A → B", "移动：学习 → z_nowhere"],
+                                     ["12-23 14:32", "人", "恢复", "任务 t_unknown"]]
 
 
 def test_change_log_keeps_only_the_latest_hundred(browser, base) -> None:  # noqa: F811  三十八·13
@@ -179,7 +183,7 @@ def test_change_log_keeps_only_the_latest_hundred(browser, base) -> None:  # noq
         _open_member(st)
         st.page.wait_for_selector(CHANGES_CARD + " .hs-item")
         rows = _change_rows(st)
-        assert len(rows) == 100 and rows[0][3] == "n0" and rows[-1][3] == "n99"
+        assert len(rows) == 100 and rows[0][3] == "任务 n0" and rows[-1][3] == "任务 n99"
         assert any(c[1] == "planner/audit?limit=500" for c in box["stub"].calls)
 
 

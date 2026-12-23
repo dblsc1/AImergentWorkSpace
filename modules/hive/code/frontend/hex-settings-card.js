@@ -122,24 +122,26 @@
   var CHANGE_OP = { delete: "删除", approve: "批准", reject: "不要", restore: "恢复", purge: "彻底清除" };
   var CHANGE_TYPES = ["zones", "projects", "tasks", "proposals", "reports"];
   var CHANGE_LIMIT = 100;
-  /** GET planner/audit 的回答（新的在前）→ 要显示的行：[{time, who, what, values: [字]}]。nameOf(类型, id) → 名字或 null */
+  var KIND_WORD = { zones: "分区", projects: "项目", tasks: "任务" };   // 提案 / 报告没有种类字
+  /** GET planner/audit 的回答（新的在前）→ 要显示的行：[{time, who, what, object, values: [字]}]。nameOf(类型, id) → 名字或 null。
+   *  object = 种类字 + 对象的名字（before.name，批准 / 不要取 changes.name，再查已知名字，再写 id）；改名行不重复名字，只留种类字。 */
   function changeRows(items, nameOf) {
     var rows = [];
     (items || []).forEach(function (e) {
       if (!e || rows.length >= CHANGE_LIMIT || e.outcome !== "applied" || CHANGE_TYPES.indexOf(e.objectType) < 0) return;
-      var changes = e.changes || {}, before = e.before || {}, what, values;
+      var changes = e.changes || {}, before = e.before || {}, what, values = [], renamed = false;
       if (e.op === "update") {
         var keys = Object.keys(CHANGE_KEY).filter(function (k) { return k in changes; });
         if (!keys.length) return;
         var show = function (k, v) { var kind = CHANGE_KEY[k][1]; return v === undefined || v === null || v === "" ? "—" : String(kind ? nameOf(kind, v) || v : v); };
         what = keys.map(function (k) { return CHANGE_KEY[k][0]; }).join("、");
         values = keys.map(function (k) { return (keys.length > 1 ? CHANGE_KEY[k][0] + "：" : "") + show(k, before[k]) + " → " + show(k, changes[k]); });
-      } else if (CHANGE_OP[e.op]) {
-        what = CHANGE_OP[e.op];
-        var name = changes.name || before.name || nameOf(e.objectType, e.objectId) || e.objectId;
-        values = [e.op === "restore" ? "→ " + name : name];
-      } else return;
-      rows.push({ time: stampText(e.at), who: e.actor === "ai" ? "AI" : "人", what: what, values: values });
+        renamed = "name" in changes;
+      } else if (CHANGE_OP[e.op]) what = CHANGE_OP[e.op];
+      else return;
+      var name = before.name || (e.op === "approve" || e.op === "reject" ? changes.name : "") || nameOf(e.objectType, e.objectId) || e.objectId;
+      var kindWord = KIND_WORD[e.objectType] || "";
+      rows.push({ time: stampText(e.at), who: e.actor === "ai" ? "AI" : "人", what: what, object: renamed ? kindWord : (kindWord ? kindWord + " " : "") + name, values: values });
     });
     return rows;
   }
@@ -558,8 +560,18 @@
       rows.forEach(function (r) {
         var li = el("li", "hs-item");
         li.appendChild(el("span", "hs-item-meta", r.time)); li.appendChild(el("span", "hs-scope", r.who)); li.appendChild(el("span", "hs-label", r.what));
+        if (r.object) li.appendChild(el("span", "hs-item-name", r.object));
         r.values.forEach(function (v) { li.appendChild(el("span", "hs-item-name", v)); });
         chList.appendChild(li);
+      });
+    }
+    // 管理员只能看：会写的三张卡（AI 权限、分类、活动检测）里的控件整个禁用（不藏）；私人文件夹卡是管理员自己的，不动
+    function lockWrites() {
+      [perm, tier, det].forEach(function (c) {
+        if (c.querySelector(".hs-lock")) return;
+        var box = el("fieldset", "hs-lock");
+        [].slice.call(c.children).forEach(function (n) { if (n.tagName !== "H3") box.appendChild(n); });
+        box.disabled = true; c.appendChild(box);
       });
     }
     function loadChanges() {
@@ -603,7 +615,7 @@
           // 管理员在看成员时令牌接口按管理员自己的会话答：只藏「Agent 令牌」、不请求它；me 读不到或没有 viewing：照常
           pfViewing = !!(r.ok && r.body && r.body.viewing);
           if (!pfViewing) loadTokens();
-          loadFolders(); loadChanges();
+          loadFolders(); loadChanges(); if (pfViewing) lockWrites();
           pw.hidden = !(r.ok && hasOwnAccount(r.body));
           loadAccount(); loadRules(); loadDevices();
         });

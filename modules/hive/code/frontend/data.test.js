@@ -263,6 +263,11 @@ Promise.resolve()
     assert.strictEqual(D.syncLineText(undefined, now), "");
     assert.strictEqual(D.syncLineText("not a date", now), "");
   }); })
+  .then(function () { return test("failureText：看着别人的蜂巢时 403 写「不能改」，其余照旧", function () {
+    assert.strictEqual(D.failureText(403, true), "正在看别人的蜂巢，不能改");
+    assert.strictEqual(D.failureText(403, false), "请求失败（HTTP 403）");
+    assert.strictEqual(D.failureText(500, true), "请求失败（HTTP 500）");
+  }); })
   .then(function () { return test("fetchLastReport：200 带 at → {at}；at 为 null 照样返回；非 200、没有 at、网络错 → null，不抛", function () {
     var reply = function (status, body) { return function (url) { assert.strictEqual(url, "/api/core/agents/last-report"); return Promise.resolve({ ok: status === 200, status: status, json: function () { return Promise.resolve(body); } }); }; };
     return Promise.all([
