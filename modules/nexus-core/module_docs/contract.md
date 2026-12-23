@@ -5247,6 +5247,23 @@ v2.13「窗口 ↔ 代理会话」的「归一化」对**窗口标题**（给了
 
 为什么：代理运行的时间和 token 只该由上报接口（`agents/start`、`phase`、`usage`、`stop`）产生。事件入口照单全收的话，员工能凭空造一条运行；也能抢先用同一个 `dedupeKey`（`agent:<runId>`）塞一条，真的那条结束时撞上防重被丢掉，它的相位和用量一起没了。服务端自己结束运行时组的那条不受影响。
 
+## v0.6：管理员一处看全所有员工待批准的私人文件夹（v2.72，追加式）
+
+仓主 2026-12-23 同意（名字也同意）。v2.66 里管理员要逐个点进员工才看得到申请，有人申请了管理员不知道。
+
+下面两个接口**只在管理端口**（别处 `403`，先看哪一边、再看体），而且是本服务里唯一跨租户的：不看 `X-Nexus-Tenant`。谁能带着 `admin` 到达这两个路径由 `contracts/auth.gate.v1` v1.13 定（只有团队管理员）。
+
+- `GET /api/core/team/private-folders` → `200 {"total", "items": [...]}`：所有租户里 `status` 为 `pending`、且那个租户的开关 `allowed` 为真的申请，按 `requestedAt` 从早到晚，最多 500 项。每项 `{"user", "id", "path", "clientKey", "requestedAt"}`；`user` 是那个员工的租户 id（与认证服务 `GET api/auth/team` 里成员的 `id` 相同）。
+- `POST /api/core/team/private-folders/decision`，体 `{"user", "id", "decision": "approved" | "rejected"}`：在 `user` 这个租户里做 v2.66 的那个决定，规则、状态码与 `POST agents/private-folders/decision` 相同（`withdrawn` 的 `409`；`(user, id)` 不认识 `404`），回 `200` 那一项、多带 `user`。
+- 体里多余的字段一律 `422`。
+
+## v0.6：改动记录里每条都带对象当时的名字（v2.73，追加式）
+
+v2.69 的 `before` 再补两处，好让「改动记录」写得出动的是哪一个、清掉以后也查得到名字：
+
+- `update`：`before` 除了 `changes` 里那些键的旧值，**总是**另带 `name`（这次写入之前的名字）。
+- `restore`（`objectType` 为 `zones` / `projects` / `tasks` 的）与 `purge`：`before` 是那个对象的名字和上一级，同 `delete`（分区 `{"name"}`，项目 `{"name", "zoneId"}`，任务 `{"name", "projectId"}`）。
+
 ## 变更记录
 
 见 `module_docs/contract-changelog.md`（从本文件拆出，只记历史不含规范）。
