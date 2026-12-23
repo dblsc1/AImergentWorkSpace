@@ -120,3 +120,4 @@
 | 2026-12-23 | 仓主的设计第 4 节第 1 条：员工删除后管理员仍能看到、能恢复，真正清除只能由管理员做 | v2.68（追加式）：分了两个端口的部署里，员工一边删掉的分区 / 项目 / 任务原样留在 `planner_deleted`；`GET planner/deleted`、`POST planner/deleted/restore`、`POST planner/deleted/purge` 只在管理端口；单端口照旧不留。见「员工删掉的分区、项目、任务留给管理员」节 |
 | 2026-12-23 | 仓主的设计第 4 节第 2 条：员工改动要留痕，管理员看得到改之前和改之后 | v2.69（追加式）：`planner_audit` 每条多 `before`；`activity` 里批准 / 不要一条提议或 AI 报告各留一条（`op` 多 `approve` / `reject` / `purge`，`objectType` 多 `proposals` / `reports`）。见「改动记录带上改之前的值，批准和不要也留一条」节 |
 | 2026-12-23 | 仓主的设计第 4 节第 5 条：员工网页顶上写最近一次同步到管理员的时刻 | v2.70（追加式）：`GET agents/last-report` 回这个租户最近一次上报被收下的时刻；集合 `agent_report_latest`。见「最近一次上报的时刻」节 |
+| 2026-12-23 | 仓主的设计第 4 节第 2 条：员工改不了 AI 上报的时间和 token（查出事件入口能造、能顶掉代理运行；办法 pub 定） | v2.71（追加式）：分了两个端口的部署里，员工一边的 `POST events` 不收 `agent.run.completed` / `source: agent-hook`（写进 `rejected`）；单端口照旧。见「分了两个端口时，员工一边的事件入口不收代理运行」节 |

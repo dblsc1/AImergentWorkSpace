@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pydantic import ValidationError
 
 from ...config import LOCAL_USER
+from ...scope import caller
 from ...tenant import current as current_tenant
 from ..projector import registry
 from . import repo
@@ -112,6 +113,13 @@ def ingest(payload: dict | list, *, internal: bool = False) -> IngestOut:
         if not internal and (envelope.type == PLACED_TYPE or envelope.source == PLACE_SOURCE):
             rejected.append(RejectedItem(index=index, reason=(
                 f"{PLACED_TYPE} / source {PLACE_SOURCE!r} 只能经 POST /api/core/agents/{{runId}}/place 写（契约 v2.44）")))
+            continue
+
+        if not internal and caller().employee_port and (
+                envelope.type == AGENT_RUN_TYPE or envelope.source == AGENT_RUN_SOURCE):
+            rejected.append(RejectedItem(index=index, reason=(
+                f"{AGENT_RUN_TYPE} / source {AGENT_RUN_SOURCE!r} 在分了管理端口和员工端口的部署里"
+                f"只由上报接口 POST /api/core/agents/... 产生（契约 v2.71）")))
             continue
 
         doc = envelope.model_dump()  # extra="allow"：未知字段原样保留（B9）

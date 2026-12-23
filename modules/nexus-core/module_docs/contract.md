@@ -5238,6 +5238,14 @@ v2.13「窗口 ↔ 代理会话」的「归一化」对**窗口标题**（给了
 - 算上报的：`POST agents/start`、`POST agents/{runId}/phase`、`/stop`、`/heartbeat`、`/usage`、`POST agents/private-usage`，回 `2xx` 的那些。
 - 集合 `agent_report_latest`（`{user, at}`，一个租户一条，只增不减）。不随 `export`、不随 `restore`，随清空。
 
+## v0.6：分了两个端口时，员工一边的事件入口不收代理运行（v2.71，追加式）
+
+仓主的设计第 4 节第 2 条：「员工改不了 AI 上报的时间和 token。」
+
+`POST /api/core/events` 从员工一边来（带了 `X-Nexus-Port` 但不算管理端口）时，`type` 为 `agent.run.completed` 或 `source` 为 `agent-hook` 的那一条不收，写进 `rejected`（HTTP 仍是 `200`，同 v2.11、v2.38、v2.44 的拒法）。没有端口头的部署照旧收。
+
+为什么：代理运行的时间和 token 只该由上报接口（`agents/start`、`phase`、`usage`、`stop`）产生。事件入口照单全收的话，员工能凭空造一条运行；也能抢先用同一个 `dedupeKey`（`agent:<runId>`）塞一条，真的那条结束时撞上防重被丢掉，它的相位和用量一起没了。服务端自己结束运行时组的那条不受影响。
+
 ## 变更记录
 
 见 `module_docs/contract-changelog.md`（从本文件拆出，只记历史不含规范）。
