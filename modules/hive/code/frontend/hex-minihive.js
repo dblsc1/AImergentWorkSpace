@@ -69,7 +69,7 @@
     list.forEach(function (c) {
       var p = H.axialToPixel(c, size);
       x0 = Math.min(x0, p.x - SQ3 / 2 * size); x1 = Math.max(x1, p.x + SQ3 / 2 * size); y0 = Math.min(y0, p.y - size); y1 = Math.max(y1, p.y + size);
-      out.push({ q: c.q, r: c.r, cx: p.x, cy: p.y, zoneId: c.zoneId, projectId: c.project ? c.project.id : null, color: c.color, mix: c.mix, empty: !c.project });
+      out.push({ q: c.q, r: c.r, cx: p.x, cy: p.y, zoneId: c.zoneId, projectId: c.project ? c.project.id : null, color: c.color, mix: c.mix, empty: !c.project && !c.deleted && !c.zoneDeleted });
     });
     if (!out.length) { x0 = y0 = -size; x1 = y1 = size; }
     x0 -= size; y0 -= size; x1 += size; y1 += size;   // 留一格的边：新项目的空位可能落在最外一圈之外

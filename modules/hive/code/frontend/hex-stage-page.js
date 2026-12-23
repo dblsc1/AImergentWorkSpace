@@ -1273,6 +1273,7 @@
         return Cd.taskCard({ id: c.taskId, name: c.taskName || c.path, done: true, canceled: !!c.canceled }, { done: true, stamp: c.stamp, session: c.session });
       }).join("");
     },
+    deletedRowsHtml: function (pid) { var DX = window.HexDeleted; return DX ? DX.taskRowsHtml(DX.list(), pid, DX.openId()) : ""; },   // 管理员看成员时：员工删掉的任务，灰着摆在列表里（「四十」）
     created: function () { getJson("views/tree").then(function (t) { if (t) data.tree = t; PP.invalidate(); render(); }); },
     cellColor: function (pid) { var c = cellEl(pid); return c ? getComputedStyle(c).getPropertyValue("--zone-raw").trim() : ""; } });
   // 项目格悬停档的内容（「二十五」）：格子长到悬停档才读 views/project-time
@@ -1317,7 +1318,11 @@
       if (tx && el.textContent !== tx) el.textContent = tx;
     });
   }
-  window.addEventListener("hive:refreshed", function () { renderPanel(); });   // 完成 / 取消 / 改名 / 删之后 hex-app 重读了树与流水：泳道与最近完成跟着换
+  window.addEventListener("hive:refreshed", function () { renderPanel(); });
+  window.addEventListener("hive:deleted-changed", function (ev) {   // 员工删掉的东西清单变了：任务列表重画；恢复了的话，页面自己的树也重读（hex-app 那边重画格子）
+    if (ev.detail && ev.detail.restored) { polls = 0; refresh(); }
+    renderPanel();
+  });   // 完成 / 取消 / 改名 / 删之后 hex-app 重读了树与流水：泳道与最近完成跟着换
   document.addEventListener("click", function (ev) {   // 点「＋ 新建任务」（「十二」）
     var t = ev.target, q = t.closest && t.closest(".hex-ruler-slot");
     if (!q) return;
@@ -1398,7 +1403,7 @@
     var after = function (p) { busy++; return p.then(function () { busy--; render(); refresh(); }); };
     var menuOpts = {
       clock: el, now: Date.now, getLanes: function () { return data.lanes; }, projectName: projectName, getJson: getJson,
-      projectColor: projectColor, nameOf: treeNameOf, refreshTree: function () { polls = 0; refresh(); if (window.NexusTableHexApp) window.NexusTableHexApp.refresh(); },   // polls = 0：这一轮连树一起读；蜂巢格子由 hex-app 重画
+      projectColor: projectColor, nameOf: treeNameOf,
       taskLabel: timeLabelOf, fillFigure: fillHumanFigure, dragTimer: dragTimerCard, dragBlock: dragBlockCard,
       openProject: function (pid) { clockMenu.close(); openPanel(pid); },
       fillIssues: function (box, list) { window.HexSourceHealth.fill(box, list); }, timerRunning: function () { return stage.timerRunning(); },

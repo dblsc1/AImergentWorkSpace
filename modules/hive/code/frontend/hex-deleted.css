@@ -1,0 +1,25 @@
+/* 管理员看着员工的蜂巢（body.is-viewing，hex-deleted.js 打上）：藏起会被拒的两个新建入口。
+   「导入数据」和三张设置卡是管理员能做的（auth.gate v1.7、v1.11），不动 */
+body.is-viewing #newZone, body.is-viewing .pr-newslot { display: none !important; }
+/* hive · 员工已删除（hex-deleted.js，hive.stage.v1「四十」）：灰着画，只用现有变量 */
+.hex-cell.is-deleted { opacity: .6; }
+.hex-cell.is-deleted.is-expanded { opacity: 1; }
+.hex-cell.is-deleted.is-expanded > .hex-inner > .hd-gone-mark { display: none; }   /* 展开后标记在面板头上 */
+.hex-cell.is-deleted .hex-title { color: var(--ink-3); }
+.hd-gone-mark { flex: none; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; font-size: var(--fs-sub); color: var(--ink-3); background: var(--panel); }
+.hex-cell.is-deleted:not(.is-expanded) .hd-gone-mark { margin-top: 2px; padding: 0 5px; font-size: 10px; }
+.hd-gone-panel .hd-gone-head, .hd-gone { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.hd-gone-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.hd-gone { padding: 6px 10px; border: 1px dashed var(--line); border-radius: 8px; color: var(--ink-3); }
+.hd-gone-name { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; cursor: pointer; }
+.hd-gone-time { font: var(--fs-sub) var(--font-mono, monospace); color: var(--ink-3); }
+.hd-gone-ops { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.hd-gone-err { flex-basis: 100%; font-size: var(--fs-sub); color: var(--danger, #c0392b); }
+.hd-gone-err[hidden] { display: none; }
+.hd-gone-task:not(.is-open) > .hd-gone-ops, .hex-zone-label.hd-gone:not(.is-open) > .hd-gone-ops { display: none; }
+.hex-zone-label.hd-gone { cursor: pointer; flex-wrap: nowrap; padding: 0; border: 0; opacity: .75; white-space: nowrap; }
+.hex-zone-label.hd-gone.is-open { opacity: 1; }
+.hex-zone-label.hd-gone .hd-gone-mark { padding: 0 5px; font-size: 10px; }
+.hex-zone-label.hd-gone > .hd-gone-ops { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 4px; padding: 6px 8px; flex-wrap: nowrap; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+.hex-zone-label.hd-gone .hex-zone-pill { background: var(--panel); border-color: var(--line); color: var(--ink-3); }
+.hex-zone-label.hd-gone.is-open { z-index: 40; }

@@ -184,6 +184,10 @@
 
   // 统一请求：返回 { ok:true, data } 或 { ok:false, status, message }，从不 reject——
   // 调用方（app 层）不用到处套 try/catch 就能拿到可展示的错误文案。
+  // 服务端没给 detail 时的通用失败字。管理员看着员工的蜂巢时（body.is-viewing，hex-deleted.js 打上）写被拒了就是「不能改」（hive.stage.v1「四十一」）
+  function failureText(status, viewing) {
+    return status === 403 && viewing ? "正在看别人的蜂巢，不能改" : "请求失败（HTTP " + status + "）";
+  }
   function request(fetchImpl, method, path, body) {
     if (!fetchImpl) {
       return Promise.resolve({ ok: false, status: 0, message: "fetch 不可用" });
@@ -201,7 +205,7 @@
         // 422 的 detail 是校验错误数组，别让它变成 "[object Object]"
         var message = detail
           ? (typeof detail === "string" ? detail : JSON.stringify(detail))
-          : ("请求失败（HTTP " + res.status + "）");
+          : failureText(res.status, typeof document !== "undefined" && !!document.body && document.body.classList.contains("is-viewing"));
         return { ok: false, status: res.status, message: message };
       });
     }).catch(function (err) {
@@ -579,6 +583,7 @@
     restoreSnapshot: restoreSnapshot,
     fetchGatewayPort: fetchGatewayPort,
     syncLineText: syncLineText,
+    failureText: failureText,
     fetchLastReport: fetchLastReport,
     exportFileName: exportFileName,
     ARCHIVE_DEFAULT_LIMIT: ARCHIVE_DEFAULT_LIMIT,

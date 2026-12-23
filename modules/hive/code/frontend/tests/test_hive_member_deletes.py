@@ -18,9 +18,16 @@ SHOTS = os.environ.get("MEMBER_DELETES_SHOTS", "")
 DELETED_CARD, CHANGES_CARD = '[data-card="deleted"]', '[data-card="changes"]'
 EVIL = "<img src=x onerror=alert(1)>"
 DELETED = [
-    {"objectType": "projects", "objectId": "p_old", "name": "旧项目", "parentId": "z_a", "parentName": "学习", "deletedAt": "2026-12-23T06:32:00Z"},
-    {"objectType": "tasks", "objectId": "t_x", "name": EVIL, "parentId": "p_old", "parentName": "旧项目", "deletedAt": "2026-12-22T01:05:00Z"},
-    {"objectType": "zones", "objectId": "z_gone", "name": "没了的分区", "parentId": None, "parentName": None, "deletedAt": "2026-12-21T09:00:00Z"},
+    {"objectType": "projects", "objectId": "p_old", "name": "旧项目", "parentId": "z_a", "parentName": "学习", "deletedAt": "2026-12-23T06:32:00Z",
+     "document": {"id": "p_old", "key": "P9", "zoneId": "z_a", "name": "旧项目", "status": "active", "progress": 0, "tasks": []}},
+    {"objectType": "tasks", "objectId": "t_x", "name": EVIL, "parentId": "p_math", "parentName": "数学", "deletedAt": "2026-12-22T01:05:00Z",
+     "document": {"id": "t_x", "key": "T9", "name": EVIL, "projectId": "p_math", "done": False, "kind": "normal"}},
+    {"objectType": "zones", "objectId": "z_gone", "name": "没了的分区", "parentId": None, "parentName": None, "deletedAt": "2026-12-21T09:00:00Z",
+     "document": {"id": "z_gone", "key": "Z9", "name": "没了的分区", "color": "#999999", "order": 7}},
+    {"objectType": "projects", "objectId": "p_in_gone", "name": "没了的项目", "parentId": "z_gone", "parentName": "没了的分区", "deletedAt": "2026-12-21T09:00:00Z",
+     "document": {"id": "p_in_gone", "key": "P8", "zoneId": "z_gone", "name": "没了的项目", "status": "active", "progress": 0, "tasks": []}},
+    {"objectType": "tasks", "objectId": "t_y", "name": "旧项目里的任务", "parentId": "p_old", "parentName": "旧项目", "deletedAt": "2026-12-23T06:30:00Z",
+     "document": {"id": "t_y", "key": "T8", "name": "旧项目里的任务", "projectId": "p_old", "done": False, "kind": "normal"}},
 ]
 
 
@@ -29,8 +36,8 @@ def _entry(seq: int, op: str, otype: str, oid: str, **over: Any) -> dict[str, An
 
 
 AUDIT = [
-    _entry(9, "update", "projects", "p_math", changes={"zoneId": "z_b"}, before={"zoneId": "z_a"}),
-    _entry(8, "update", "tasks", "t_p_math", actor="ai", changes={"projectId": "p_old"}, before={"projectId": "p_math"}),
+    _entry(9, "update", "projects", "p_math", changes={"zoneId": "z_b"}, before={"zoneId": "z_a", "name": "数学"}),
+    _entry(8, "update", "tasks", "t_p_math", actor="ai", changes={"projectId": "p_old"}, before={"projectId": "p_math", "name": "数学的任务"}),
     _entry(7, "update", "tasks", "t_p_math", changes={"name": EVIL}, before={"name": "数学的任务"}),
     _entry(6, "update", "tasks", "t_p_math", changes={"done": True}, before={"done": False}),
     _entry(5, "update", "tasks", "t_p_math", outcome="denied", changes={"name": "没成"}, before={}),
@@ -38,6 +45,8 @@ AUDIT = [
     _entry(3, "approve", "proposals", "pr1", changes={"kind": "task", "name": "提案甲"}),
     _entry(2, "reject", "reports", "r1", actor="ai", changes={"kind": "daily", "name": "报告乙"}),
     _entry(1, "snapshot", "snapshot", "s1"),
+    _entry(10, "purge", "tasks", "t_gone", before={"name": "清掉的任务", "projectId": "p_math"}),
+    _entry(11, "restore", "zones", "z_a"),
 ]
 
 
@@ -79,156 +88,113 @@ class PlannerStub:
         return len([c for c in self.calls if c[0] == "GET" and c[1].startswith("planner/" + kind)])
 
 
-def _open_member(st: Any, *, viewing: bool = True, **kw: Any) -> PlannerStub:
-    stub = PlannerStub(st.page, **kw)
+def member_setup(*, viewing: bool = True, **kw: Any) -> tuple[Any, dict[str, PlannerStub]]:
+    """页面加载前就桩好 auth/me（带不带 viewing）和 planner 的几个端点：蜂巢上画已删除的东西是页面一加载就读的。"""
+    box: dict[str, PlannerStub] = {}
+
+    def setup(st: Any) -> None:
+        _day(st)
+        me = {"ok": True, "user": {"id": "u1", "name": "管理员"}, "port": "admin", **({"viewing": {"id": "u2", "name": "小王"}} if viewing else {})}
+        st.page.route(re.compile(r".*/api/auth/me$"), lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(me)))
+        box["stub"] = PlannerStub(st.page, **kw)
+    return setup, box
+
+
+def _open_member(st: Any, *, viewing: bool = True) -> None:
     _open_settings(st, viewing={"id": "u2", "name": "小王"} if viewing else None)
     st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
-    return stub
 
 
 def _shot(st: Any, name: str) -> None:
     if SHOTS:
         Path(SHOTS).mkdir(parents=True, exist_ok=True)
-        st.page.locator(DELETED_CARD).screenshot(path=str(Path(SHOTS) / (name + "-deleted.png")))
         st.page.locator(CHANGES_CARD).screenshot(path=str(Path(SHOTS) / (name + "-changes.png")))
-
-
-def _deleted_rows(st: Any) -> list[list[str]]:
-    return st.page.locator(DELETED_CARD + " .hs-item").evaluate_all("els => els.map(e => [...e.children].map(c => c.textContent))")
 
 
 def _change_rows(st: Any) -> list[list[str]]:
     return st.page.locator(CHANGES_CARD + " .hs-item").evaluate_all("els => els.map(e => [...e.children].map(c => c.textContent))")
 
 
-def test_cards_follow_private_folders_and_show_the_deleted_rows(browser, base) -> None:  # noqa: F811  三十八·12
-    with open_stage(browser, base, width=1600, setup=_day) as st:
+
+
+def test_the_deleted_card_is_gone_and_the_change_log_stays_after_the_private_folders(browser, base) -> None:  # noqa: F811  三十八·12（已被「四十」取代）、13
+    setup, box = member_setup()
+    with open_stage(browser, base, width=1600, setup=setup) as st:
         _open_member(st)
-        st.page.wait_for_selector(DELETED_CARD + ":not([hidden])")
         st.page.wait_for_selector(CHANGES_CARD + ":not([hidden])")
-        assert st.page.locator(".hs-card:not([hidden]) h3").all_inner_texts() == ["AI 权限", "活动检测", "分类", "员工已删除", "改动记录"]   # 私人文件夹卡此桩里没有；管理员看成员不出令牌卡与密码卡
-        assert _deleted_rows(st) == [["项目", "旧项目", "学习", "12-23 14:32", "恢复", "彻底清除"],
-                                      ["任务", EVIL, "旧项目", "12-22 09:05", "恢复", "彻底清除"],
-                                      ["分区", "没了的分区", "12-21 17:00", "恢复", "彻底清除"]]
-        _shot(st, "cards-admin-viewing")
+        assert st.page.locator(".hs-card:not([hidden]) h3").all_inner_texts() == ["AI 权限", "活动检测", "分类", "改动记录"]
+        assert st.page.locator(DELETED_CARD).count() == 0
 
 
-def test_cards_are_hidden_for_an_ordinary_user_without_asking(browser, base) -> None:  # noqa: F811  三十八·12
-    with open_stage(browser, base, width=1600, setup=_day) as st:
-        stub = _open_member(st, viewing=False)
+def test_change_log_is_absent_for_an_ordinary_user_without_asking(browser, base) -> None:  # noqa: F811  三十八·13
+    setup, box = member_setup(viewing=False)
+    with open_stage(browser, base, width=1600, setup=setup) as st:
+        _open_member(st, viewing=False)
         st.page.wait_for_selector('[data-card="tiers"]:not([hidden])')
         st.page.wait_for_timeout(300)
-        assert st.page.locator(DELETED_CARD + ", " + CHANGES_CARD).count() == 0      # DOM 里都没有
+        assert st.page.locator(CHANGES_CARD).count() == 0
         assert st.page.locator(".hs-card:not([hidden]) h3").all_inner_texts() == ["Agent 令牌", "AI 权限", "活动检测", "分类", "密码"]
-        assert stub.calls == []
+        assert [c for c in box["stub"].calls if "deleted" in c[1] or "limit=500" in c[1]] == []   # 蜂巢页自己读的 audit?limit=300 不算
 
 
-def test_cards_are_hidden_on_403_or_a_failed_read(browser, base) -> None:  # noqa: F811  三十八·12
-    for kw in ({"deleted_status": 403}, {"deleted_status": 500}, {"audit_status": 403}):
-        with open_stage(browser, base, width=1600, setup=_day) as st:
-            stub = _open_member(st, **kw)
-            st.page.wait_for_selector('[data-card="tiers"]:not([hidden])')
-            st.page.wait_for_timeout(400)
-            hidden = st.page.locator(DELETED_CARD).count() == 0, st.page.locator(CHANGES_CARD).count() == 0
-            assert hidden == ((True, False) if "deleted_status" in kw else (False, True)), (kw, hidden)
-            assert stub.reads("audit") == 1 and stub.reads("deleted") == 1
-
-
-def test_empty_lists_keep_the_cards_with_one_line(browser, base) -> None:  # noqa: F811  三十八·12、13
-    with open_stage(browser, base, width=1600, setup=_day) as st:
-        _open_member(st, deleted=[], audit=[])
-        st.page.wait_for_selector(DELETED_CARD + ":not([hidden])")
-        st.page.wait_for_selector(CHANGES_CARD + ":not([hidden])")
-        assert _deleted_rows(st) == [["没有"]] and _change_rows(st) == [["没有"]]
-
-
-def test_restore_sends_the_body_rereads_and_refreshes_the_page_tree(browser, base) -> None:  # noqa: F811  三十八·12
-    with open_stage(browser, base, width=1600, setup=_day) as st:
-        stub = _open_member(st, restored=[{"objectType": "zones", "objectId": "z_a", "name": "学习"}, {"objectType": "projects", "objectId": "p_old", "name": "旧项目"}])
-        st.page.wait_for_selector(DELETED_CARD + ":not([hidden])")
-        trees, deleted_reads = len([u for u in st.requests if "views/tree" in u]), stub.reads("deleted")
-        st.page.locator(DELETED_CARD + " .hs-item").nth(0).locator("button:has-text('恢复')").click()
-        st.page.wait_for_function("() => document.querySelectorAll('[data-card=\"deleted\"] .hs-item').length === 2")
-        assert stub.writes() == [("POST", "planner/deleted/restore", {"objectType": "projects", "objectId": "p_old"})]
-        assert stub.reads("deleted") == deleted_reads + 1
+def test_change_log_is_absent_when_the_audit_read_fails(browser, base) -> None:  # noqa: F811  三十八·13
+    setup, box = member_setup(audit_status=403)
+    with open_stage(browser, base, width=1600, setup=setup) as st:
+        _open_member(st)
+        st.page.wait_for_selector('[data-card="tiers"]:not([hidden])')
         st.page.wait_for_timeout(300)
-        assert len([u for u in st.requests if "views/tree" in u]) > trees      # 页面自己的树也重读了
-        assert [r[1] for r in _deleted_rows(st)] == [EVIL, "没了的分区"]
-
-
-def test_purge_needs_a_confirm_and_sends_the_body(browser, base) -> None:  # noqa: F811  三十八·12
-    with open_stage(browser, base, width=1600, setup=_day) as st:
-        stub = _open_member(st)
-        st.page.wait_for_selector(DELETED_CARD + ":not([hidden])")
-        answers = [False, True]
-        seen: list[str] = []
-        st.page.on("dialog", lambda d: (seen.append(d.message), d.accept() if answers.pop(0) else d.dismiss()))
-        button = st.page.locator(DELETED_CARD + " .hs-item").nth(2).locator("button:has-text('彻底清除')")
-        button.click()
-        st.page.wait_for_timeout(200)
-        assert stub.writes() == [] and len(seen) == 1 and "没了的分区" in seen[0]      # 取消：什么也没发
-        button.click()
-        st.page.wait_for_function("() => document.querySelectorAll('[data-card=\"deleted\"] .hs-item').length === 2")
-        assert stub.writes() == [("POST", "planner/deleted/purge", {"objectType": "zones", "objectId": "z_gone"})]
-
-
-def test_a_server_error_is_shown_as_text_in_the_card(browser, base) -> None:  # noqa: F811  三十八·12
-    with open_stage(browser, base, width=1600, setup=_day) as st:
-        _open_member(st, write_status=409)
-        st.page.wait_for_selector(DELETED_CARD + ":not([hidden])")
-        st.page.locator(DELETED_CARD + " .hs-item").nth(0).locator("button:has-text('恢复')").click()
-        st.page.wait_for_selector(DELETED_CARD + " .hs-msg.is-error:not([hidden])")
-        assert st.page.locator(DELETED_CARD + " .hs-msg").inner_text() == "上级项目已被清除，恢复不了 <b>x</b>"
-        assert st.page.locator(DELETED_CARD + " b").count() == 0
-        assert len(_deleted_rows(st)) == 3 and st.page.locator(DELETED_CARD + " button:disabled").count() == 0
+        assert st.page.locator(CHANGES_CARD).count() == 0 and len([c for c in box["stub"].calls if "limit=500" in c[1]]) == 1
 
 
 def test_change_log_filters_and_words_every_kind_with_names_for_ids(browser, base) -> None:  # noqa: F811  三十八·13
-    with open_stage(browser, base, width=1600, setup=_day) as st:
+    setup, box = member_setup()
+    with open_stage(browser, base, width=1600, setup=setup) as st:
         _open_member(st)
         st.page.wait_for_selector(CHANGES_CARD + " .hs-item")
         assert _change_rows(st) == [
-            ["12-23 14:32", "人", "移动", "学习 → 制作"],                               # z_a / z_b：页面的树里的分区名
-            ["12-23 14:32", "AI", "改归属", "数学 → 旧项目"],                             # p_old 不在树里：从已删除清单里找
-            ["12-23 14:32", "人", "改名", "数学的任务 → " + EVIL],
-            ["12-23 14:32", "人", "删除", "旧项目"],
+            ["12-23 14:32", "人", "移动", "项目 数学", "学习 → 制作"],                    # z_a / z_b：页面的树里的分区名
+            ["12-23 14:32", "AI", "改归属", "任务 数学的任务", "数学 → 旧项目"],             # p_old 不在树里：从蜂巢上画着的已删除清单里找
+            ["12-23 14:32", "人", "改名", "任务", "数学的任务 → " + EVIL],               # 改名行不重复名字
+            ["12-23 14:32", "人", "删除", "项目 旧项目"],
             ["12-23 14:32", "人", "批准", "提案甲"],
             ["12-23 14:32", "AI", "不要", "报告乙"],
+            ["12-23 14:32", "人", "彻底清除", "任务 清掉的任务"],
+            ["12-23 14:32", "人", "恢复", "分区 学习"],                                  # 没有 before.name：查树里的名字
         ]                                                                              # done、denied、snapshot 都没有
-        assert st.page.locator(CARD_IMG).count() == 0
-
-
-CARD_IMG = "[data-card] img"
+        assert st.page.locator("[data-card] img").count() == 0
+        _shot(st, "cards-admin-viewing")
 
 
 def test_change_log_shows_all_keys_of_one_entry_in_one_row_and_falls_back_to_the_raw_id(browser, base) -> None:  # noqa: F811  三十八·13
     audit = [_entry(2, "update", "projects", "p_math", changes={"name": "B", "zoneId": "z_nowhere"}, before={"name": "A", "zoneId": "z_a"}),
              _entry(1, "restore", "tasks", "t_unknown")]
-    with open_stage(browser, base, width=1600, setup=_day) as st:
-        _open_member(st, audit=audit)
+    setup, box = member_setup(audit=audit)
+    with open_stage(browser, base, width=1600, setup=setup) as st:
+        _open_member(st)
         st.page.wait_for_selector(CHANGES_CARD + " .hs-item")
-        assert _change_rows(st) == [["12-23 14:32", "人", "改名、移动", "改名：A → B", "移动：学习 → z_nowhere"],
-                                     ["12-23 14:32", "人", "恢复", "→ t_unknown"]]
+        assert _change_rows(st) == [["12-23 14:32", "人", "改名、移动", "项目", "改名：A → B", "移动：学习 → z_nowhere"],
+                                     ["12-23 14:32", "人", "恢复", "任务 t_unknown"]]
 
 
 def test_change_log_keeps_only_the_latest_hundred(browser, base) -> None:  # noqa: F811  三十八·13
     audit = [_entry(500 - i, "delete", "tasks", f"t{i}", before={"name": f"n{i}"}) for i in range(130)]
-    with open_stage(browser, base, width=1600, setup=_day) as st:
-        stub = _open_member(st, audit=audit)
+    setup, box = member_setup(audit=audit)
+    with open_stage(browser, base, width=1600, setup=setup) as st:
+        _open_member(st)
         st.page.wait_for_selector(CHANGES_CARD + " .hs-item")
         rows = _change_rows(st)
-        assert len(rows) == 100 and rows[0][3] == "n0" and rows[-1][3] == "n99"
-        assert any(c[1] == "planner/audit?limit=500" for c in stub.calls)
+        assert len(rows) == 100 and rows[0][3] == "任务 n0" and rows[-1][3] == "任务 n99"
+        assert any(c[1] == "planner/audit?limit=500" for c in box["stub"].calls)
 
 
-def test_xss_names_are_text_everywhere_in_both_cards(browser, base) -> None:  # noqa: F811  三十八·12、13
-    with open_stage(browser, base, width=1600, setup=_day) as st:
+def test_xss_names_are_text_in_the_change_log(browser, base) -> None:  # noqa: F811  三十八·13
+    setup, box = member_setup()
+    with open_stage(browser, base, width=1600, setup=setup) as st:
         dialogs: list[str] = []
         st.page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         _open_member(st)
         st.page.wait_for_selector(CHANGES_CARD + " .hs-item")
-        assert st.page.locator(DELETED_CARD + " img, " + CHANGES_CARD + " img").count() == 0
-        assert EVIL in st.page.locator(DELETED_CARD).inner_text() and EVIL in st.page.locator(CHANGES_CARD).inner_text()
+        assert st.page.locator(CHANGES_CARD + " img").count() == 0 and EVIL in st.page.locator(CHANGES_CARD).inner_text()
         st.page.wait_for_timeout(200)
         assert dialogs == []
 

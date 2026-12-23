@@ -231,10 +231,11 @@
         d.human = d.human.concat(t.human || []); d.agent = d.agent.concat(t.agent || []);
       });
       var empty = { human: [], agent: [] };
-      var shown = expanded ? open : open.slice(0, FOLDED_TASKS);
+      var shown = expanded ? open : open.slice(0, FOLDED_TASKS), goneRows = ctx.deletedRowsHtml ? ctx.deletedRowsHtml(pid) : "", gone = goneRows ? '<ul class="hex-list hd-gone-list">' + goneRows + "</ul>" : "";
       var list = shown.map(function (t) { return rowHtml(L, pid, color, t, byTask[t.id] || empty); }).join("") +
         (open.length > FOLDED_TASKS ? '<button type="button" class="pr-expand" aria-expanded="' + expanded + '">' + (expanded ? "收起" : "展开全部（" + open.length + "）") + "</button>" : "") +
-        rowHtml(L, pid, color, { id: "", name: "未分配任务用时" }, byTask[""] || empty);
+        rowHtml(L, pid, color, { id: "", name: "未分配任务用时" }, byTask[""] || empty) +
+        gone;
       // 末尾固定一格「＋ 新建任务」：拖着东西松在它上面 = 新建任务并记进去；点它 = 新建任务（hive.stage.v1「十二」6）
       // 再往下是「最近完成」：默认只有一行标题，点开才生成里面的行（「十五」）
       var n = ctx.recentCount ? ctx.recentCount(pid) : 0;

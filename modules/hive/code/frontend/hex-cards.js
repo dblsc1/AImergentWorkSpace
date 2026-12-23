@@ -25,6 +25,12 @@
   // 静置态 .hex-next 是 display:none，不占位、读屏也跳过；悬停档的空壳建 DOM 时就在，不在 hover 那一帧插节点。
   // todos：不再用（「二十五」），签名不动免得改调用方。
   function cellInnerHtml(cell, body, todos) {
+    // 员工已删除的项目 / 空着的已删除分区（hex-deleted.js）：只有名字和标记，没有占位格的提示、悬停档的卡
+    if (cell.deleted || cell.zoneDeleted) {
+      return '<div class="hex-inner"><div class="hex-head"><h3 class="hex-title">' + esc(cell.deleted ? cell.deleted.name : "") + "</h3>" +
+        '<button type="button" class="hex-close" data-hex-ui="close" aria-label="关闭" title="关闭">×</button></div>' +
+        (cell.deleted ? '<span class="hd-gone-mark">员工已删除</span>' : "") + '<div class="hex-body">' + body + "</div></div>";
+    }
     var title = cell.project ? cell.project.name : "（空）";
     var next = "";
     if (!cell.project) {
