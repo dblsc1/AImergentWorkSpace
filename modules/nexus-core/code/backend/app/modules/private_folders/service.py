@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from ...scope import caller
-from ...tenant import current as current_tenant
+from ...tenant import as_tenant, current as current_tenant
 from ..planner.errors import ForbiddenError, HasChildrenError, NotFoundError, UnprocessableError
 from . import paths, repo
 
@@ -112,3 +112,21 @@ def decide(folder_id: str, decision: str) -> dict:
     if decided is None:
         raise HasChildrenError("这个文件夹已被员工撤回，不能再决定")
     return decided
+
+
+LIST_LIMIT = 500
+
+
+def list_pending_across_tenants() -> dict:
+    """v2.72：管理员一处看全所有员工待批准的申请（不看 X-Nexus-Tenant）。"""
+    require_admin_port()
+    total, rows = repo.list_pending_of_all_tenants_with_switch_on(LIST_LIMIT)
+    keep = ("user", "id", "path", "clientKey", "requestedAt")
+    return {"total": total, "items": [{k: row[k] for k in keep} for row in rows]}
+
+
+def decide_in_tenant(user: str, folder_id: str, decision: str) -> dict:
+    """v2.72：在 ``user`` 这个租户里做 v2.66 的那个决定（同一份 ``decide``）。"""
+    require_admin_port()
+    with as_tenant(user):
+        return {**decide(folder_id, decision), "user": user}

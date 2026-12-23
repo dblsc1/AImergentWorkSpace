@@ -12,6 +12,7 @@ from pymongo.errors import DuplicateKeyError
 
 from ...scope import caller
 from . import audit, repo
+from .before import DELETE_KEYS
 from .errors import ForbiddenError, HasChildrenError, NotFoundError
 
 TYPES = ("zones", "projects", "tasks")
@@ -90,17 +91,20 @@ def restore(object_type: str, object_id: str, source: str) -> dict:
         except DuplicateKeyError:  # 并发里别人先放回去了
             raise HasChildrenError(f"{row['objectType']}/{row['objectId']} 现在又有了同一个 id，恢复不了") from None
         repo.remove_deleted(row["objectType"], row["objectId"])
-        _audit(audit.OP_RESTORE, row["objectType"], row["objectId"], source)
+        _audit(audit.OP_RESTORE, row, source)
     return {"restored": [{"objectType": r["objectType"], "objectId": r["objectId"], "name": r["document"]["name"]}
                          for r in chain]}
 
 
 def purge(object_type: str, object_id: str, source: str) -> None:
-    if not repo.remove_deleted(object_type, object_id):
+    row = repo.get_deleted(object_type, object_id)
+    if row is None or not repo.remove_deleted(object_type, object_id):
         raise NotFoundError(f"没有这个被删的对象：{object_type}/{object_id}")
-    _audit(audit.OP_PURGE, object_type, object_id, source)
+    _audit(audit.OP_PURGE, row, source)
 
 
-def _audit(op: str, object_type: str, object_id: str, source: str) -> None:
-    audit.record(actor="human", source=source, op=op, object_type=object_type, object_id=object_id,
-                 high_risk=False, outcome=audit.OUTCOME_APPLIED)
+def _audit(op: str, row: dict, source: str) -> None:
+    """v2.73：before 是那个对象的名字和上一级，同 delete。"""
+    before = {key: row["document"].get(key) for key in DELETE_KEYS[row["objectType"]]}
+    audit.record(actor="human", source=source, op=op, object_type=row["objectType"], object_id=row["objectId"],
+                 high_risk=False, outcome=audit.OUTCOME_APPLIED, before=before)

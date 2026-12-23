@@ -100,3 +100,15 @@ def restore_all(user: str, switch: dict | None, folders: list[dict]) -> None:
         switches.replace_one({"user": user}, {**switch, "user": user}, upsert=True)
     if folders:
         col.insert_many([{**f, "user": user} for f in folders])
+
+
+# ── 唯一跨租户的读写（v2.72，只供管理端口的 team/private-folders）。别的函数一律只认一个 user。──
+
+
+def list_pending_of_all_tenants_with_switch_on(limit: int) -> tuple[int, list[dict]]:
+    """→ (总数, 最早的 limit 项)：开关开着的租户里所有 pending 的申请，``requestedAt`` 从早到晚。"""
+    switches, folders = _cols()
+    users = [d["user"] for d in switches.find({"allowed": True}, {"_id": 0, "user": 1})]
+    query = {"user": {"$in": users}, "status": "pending"}
+    rows = folders.find(query, {"_id": 0}).sort([("requestedAt", 1), ("_id", 1)]).limit(limit)
+    return folders.count_documents(query), list(rows)
