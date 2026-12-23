@@ -92,6 +92,8 @@ button { cursor: pointer; font: inherit; }
 .brand-title { margin: 0; font-size: var(--fs-h2); font-weight: 700; line-height: 1.2; }
 .brand-title span { color: var(--accent); }
 .eyebrow.topbar-eyebrow { display: block; margin-top: 2px; }
+.sync-line { letter-spacing: 0; text-transform: none; }
+.sync-line[hidden] { display: none; }
 
 .top-actions { display: flex; align-items: center; gap: var(--sp-2); }
 .system-time { padding-right: var(--sp-2); text-align: right; color: var(--ink-2); font: var(--fs-eyebrow)/1.5 var(--font-mono); }

@@ -253,6 +253,28 @@ Promise.resolve()
       assert.ok(result.message.indexOf("network down") !== -1);
     });
   }); })
+  .then(function () { return test("syncLineText：今天只写 HH:mm，别的天加 MM-DD；null 是还没同步；读不到是空串", function () {
+    var now = new Date(2026, 11, 23, 15, 0);
+    var local = function (y, mo, d, h, mi) { return new Date(y, mo, d, h, mi).toISOString(); };
+    assert.strictEqual(D.syncLineText(local(2026, 11, 23, 14, 32), now), "已同步到管理员，最近一次 14:32");
+    assert.strictEqual(D.syncLineText(local(2026, 11, 22, 9, 5), now), "已同步到管理员，最近一次 12-22 09:05");
+    assert.strictEqual(D.syncLineText(local(2025, 11, 23, 14, 32), now), "已同步到管理员，最近一次 12-23 14:32", "去年的同月同日不算今天");
+    assert.strictEqual(D.syncLineText(null, now), "还没有同步到管理员");
+    assert.strictEqual(D.syncLineText(undefined, now), "");
+    assert.strictEqual(D.syncLineText("not a date", now), "");
+  }); })
+  .then(function () { return test("fetchLastReport：200 带 at → {at}；at 为 null 照样返回；非 200、没有 at、网络错 → null，不抛", function () {
+    var reply = function (status, body) { return function (url) { assert.strictEqual(url, "/api/core/agents/last-report"); return Promise.resolve({ ok: status === 200, status: status, json: function () { return Promise.resolve(body); } }); }; };
+    return Promise.all([
+      D.fetchLastReport({ fetchImpl: reply(200, { at: "2026-12-23T06:32:00Z" }) }),
+      D.fetchLastReport({ fetchImpl: reply(200, { at: null }) }),
+      D.fetchLastReport({ fetchImpl: reply(403, { detail: "x" }) }),
+      D.fetchLastReport({ fetchImpl: reply(200, { total: 0, items: [] }) }),
+      D.fetchLastReport({ fetchImpl: function () { return Promise.reject(new Error("down")); } })
+    ]).then(function (r) {
+      assert.deepStrictEqual(r, [{ at: "2026-12-23T06:32:00Z" }, { at: null }, null, null, null]);
+    });
+  }); })
   .then(function () {
     console.log(passed + " passed");
   })

@@ -217,13 +217,13 @@
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 
   // o: {now(), getLanes(), getJson(path), projectName(id), projectColor(id), taskLabel(taskId, projectId, live), fillIssues(box, list),
-  //     fillFigure(slot), pickHuman(), openProject(pid), dragTimer(card), dragBlock(card, block, done), timerRunning()}
+  //     nameOf(类型, id)（树里的分区 / 项目 / 任务名，没有回 null）, refreshTree(), fillFigure(slot), pickHuman(), openProject(pid), dragTimer(card), dragBlock(card, block, done), timerRunning()}
   P.create = function (o) {
     var state = { kind: null, hours: DEFAULT_HOURS, expanded: false, hover: null }, lit = null, drawnFor = null, issues = [], poll = 0, dead = false, seq = 0;
     var first = (o.getLanes() || {}).human;
     var data = { humans: first ? [first] : [], blocks: [], coverFrom: Infinity };
     var root = el("div", "hp"), figure = el("button", "hp-figure"), slot = el("span", "hp-figure-slot"), column = el("div", "hp-column"), cards = el("div", "hp-cards");
-    var settings = window.HexSettingsCard ? window.HexSettingsCard.create({}) : null;   // 第四张「设置」卡（「三十八」）：在 cards 外面，定时重画不动它
+    var settings = window.HexSettingsCard ? window.HexSettingsCard.create({ nameOf: o.nameOf, refreshTree: o.refreshTree }) : null;   // 第四张「设置」卡（「三十八」）：在 cards 外面，定时重画不动它
     figure.type = "button"; figure.setAttribute("aria-label", "更换我的形象"); figure.appendChild(slot);
     figure.addEventListener("click", function () { o.pickHuman(); });
     var tip = el("div", "hp-tip st-card"), links = document.createElementNS("http://www.w3.org/2000/svg", "svg");

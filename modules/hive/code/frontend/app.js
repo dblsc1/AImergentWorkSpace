@@ -211,13 +211,26 @@
     }
   }
 
+  // 员工端口顶上那一行：已同步到管理员，最近一次 …；读不到 = 不出
+  function showSyncLine() {
+    D.fetchLastReport().then(function (r) {
+      var line = $("#syncLine"), text = r ? D.syncLineText(r.at) : "";
+      line.textContent = text; line.hidden = !text;
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     $("#refreshTree").addEventListener("click", function () { load(); });
     $("#exportData").addEventListener("click", function () { loadExport(); });
     $("#importData").addEventListener("click", function () { $("#importFile").click(); });
     // 分了管理端口和员工端口的部署里，导入数据只在管理端口上做（nexus-core v2.67）：员工端口上不出这个按钮。
     // me 读不到、没有 port（单端口的部署）：照常出；服务端那道 403 才是规矩，这里只是不摆一个点了没用的按钮。
-    D.fetchGatewayPort().then(function (port) { if (port === "employee") $("#importData").hidden = true; });
+    D.fetchGatewayPort().then(function (port) {
+      if (port !== "employee") return;
+      $("#importData").hidden = true;
+      showSyncLine();
+      setInterval(function () { if (!document.hidden) showSyncLine(); }, 60000);   // 页面可见时每分钟重读（hive.stage.v1「三十九」）
+    });
     $("#importFile").addEventListener("change", function (ev) {
       var file = ev.target.files && ev.target.files[0];
       ev.target.value = "";   // 同一个文件再选一次也要触发 change

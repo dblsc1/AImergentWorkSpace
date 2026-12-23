@@ -55,6 +55,13 @@
     var p = projects().filter(function (x) { return x.id === id; })[0];
     return p ? p.name : id;
   }
+  // 设置页「改动记录」用：树里这一类的 id → 名字，没有回 null
+  function treeNameOf(type, id) {
+    var t = data.tree || {}, hit = type === "zones" ? (t.zones || []).filter(function (x) { return x.id === id; })[0]
+      : type === "projects" ? projects().filter(function (x) { return x.id === id; })[0]
+      : type === "tasks" ? taskOf(id) : null;
+    return hit ? hit.name : null;
+  }
   function projectOfTask(taskId) {
     var ps = projects();
     for (var i = 0; i < ps.length; i++) {
@@ -1391,7 +1398,7 @@
     var after = function (p) { busy++; return p.then(function () { busy--; render(); refresh(); }); };
     var menuOpts = {
       clock: el, now: Date.now, getLanes: function () { return data.lanes; }, projectName: projectName, getJson: getJson,
-      projectColor: projectColor,
+      projectColor: projectColor, nameOf: treeNameOf, refreshTree: function () { polls = 0; refresh(); if (window.NexusTableHexApp) window.NexusTableHexApp.refresh(); },   // polls = 0：这一轮连树一起读；蜂巢格子由 hex-app 重画
       taskLabel: timeLabelOf, fillFigure: fillHumanFigure, dragTimer: dragTimerCard, dragBlock: dragBlockCard,
       openProject: function (pid) { clockMenu.close(); openPanel(pid); },
       fillIssues: function (box, list) { window.HexSourceHealth.fill(box, list); }, timerRunning: function () { return stage.timerRunning(); },
