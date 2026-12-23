@@ -771,6 +771,13 @@ ADMIN_PORT_MEMBER_WRITES = frozenset({
 })
 
 
+#: v1.13：管理端口上，登录的团队管理员不管有没有在看成员都能调的两处（跨员工的待批准私人文件夹，nexus-core v2.72）。
+ADMIN_PORT_TEAM_CALLS = frozenset({
+    ("GET", "api/core/team/private-folders"),
+    ("POST", "api/core/team/private-folders/decision"),
+})
+
+
 def _listed_write(method: str | None, uri: str | None, listed: frozenset) -> bool:
     """是不是 listed 里的一处。路径按原样字节全匹配、不解 %XX：编码过的、
     多一个斜杠或一段的都对不上，所以网关改写之后也只会是这同一个路径。方法缺了不算。"""
@@ -872,13 +879,15 @@ def _member_view_answer(member: tuple[str, str], method: str | None, uri: str | 
 
 def _verify_admin_port(headers, method: str | None, uri: str | None) -> tuple[int, dict]:
     """v1.10 管理端口：只认管理端口的会话 cookie、且必须是管理员账号；带 Authorization 一律 401（哪怕同时带着
-    有效 cookie），没有匿名。看着成员时按 v1.6 / v1.7；没看时只放 <前缀>admin/ 下的页面。"""
+    有效 cookie），没有匿名。v1.13 的两处先放；看着成员时按 v1.6 / v1.7；没看时只放 <前缀>admin/ 下的页面。"""
     if headers.get_all("Authorization"):
         return 401, {}
     by_id = ACCOUNTS.by_id
     tenant = token_tenant(_cookie_value(headers.get("Cookie"), ADMIN_COOKIE_NAME), by_id=by_id)
     if not tenant or tenant in ACCOUNTS.must_change or not side_allows(tenant, PORT_ADMIN, by_id):
         return 401, {}
+    if uri and "?" not in uri and _listed_write(method, uri, ADMIN_PORT_TEAM_CALLS):  # v1.13：整串精确匹配，带查询串的不算
+        return 204, {"X-Nexus-Tenant": tenant}  # 管理员自己的租户、不带范围头；后端对这两处不看租户
     member = viewed_member(_cookie_value(headers.get("Cookie"), ADMIN_VIEW_COOKIE_NAME), tenant, by_id)
     if member is not None:
         return _member_view_answer(member, method, uri, admin_port=True)

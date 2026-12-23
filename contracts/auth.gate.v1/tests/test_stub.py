@@ -2856,3 +2856,88 @@ def test_without_team_admins_nobody_can_log_in_on_the_admin_port(stub):
     for user in ("alice", "bob"):
         assert _in(stub, ADMIN_SIDE, user)[0] == 403
         assert _in(stub, EMPLOYEE_SIDE, user)[0] == 204
+
+
+# ── 跨员工的待批准私人文件夹（v1.13）──────────────────────────────────
+
+TEAM_CALLS = [("GET", "/api/core/team/private-folders"), ("POST", "/api/core/team/private-folders/decision")]
+
+
+def test_team_calls_are_allowed_for_an_admin_whether_or_not_viewing(ports, users):
+    ids = _ids(users)
+    _, alone, _ = _in(ports, ADMIN_SIDE, "alice")
+    both = _viewing_bob(ports, ADMIN_SIDE, users)
+    for cookie in (alone, both):  # 看着 bob 时答复也是 alice 自己的租户，不是 bob 的、也不带范围头
+        for method, uri in TEAM_CALLS:
+            status, h = _check(ports, ADMIN_SIDE, cookie, method, uri)
+            assert (status, h.get("X-Nexus-Tenant"), "X-Nexus-Scope" in h) == (204, ids["alice"], False), (method, uri)
+    # 其余照旧：没看成员只放 admin/ 页面，看成员时写入不在表里的仍 403
+    assert _check(ports, ADMIN_SIDE, alone, "GET", "/api/core/views/tree")[0] == 403
+    assert _check(ports, ADMIN_SIDE, both, "POST", "/api/core/planner/zones")[0] == 403
+
+
+def test_team_calls_with_a_base_path(users):
+    s = Stub({**users, "AUTH_TEAM_ADMINS": "alice", "AUTH_BASE_PATH": "/Cockpit/", **PORT_ENV})
+    try:
+        _, alice, _ = _in(s, ADMIN_SIDE, "alice")
+        for method, uri in TEAM_CALLS:
+            assert _check(s, ADMIN_SIDE, alice, method, "/Cockpit" + uri)[0] == 204, uri
+            assert _check(s, ADMIN_SIDE, alice, method, uri)[0] == 403, uri  # 没带前缀
+    finally:
+        s.stop()
+
+
+def test_team_calls_are_refused_on_every_other_path_of_entry(ports, users):
+    _, bob, _ = _in(ports, EMPLOYEE_SIDE, "bob")
+    _, alice_admin, _ = _in(ports, ADMIN_SIDE, "alice")
+    for method, uri in TEAM_CALLS:
+        # 管理端口没有会话 / 员工的 cookie 借了管理端口会话的名字 / 员工端口的会话放在管理端口
+        assert _check(ports, ADMIN_SIDE, "", method, uri)[0] == 401, (method, uri)
+        assert _check(ports, ADMIN_SIDE, _rename(bob, ADMIN_SESSION), method, uri)[0] == 401, (method, uri)
+        assert _check(ports, ADMIN_SIDE, bob, method, uri)[0] == 401, (method, uri)
+        # 管理员的会话拿到员工端口去：不认
+        assert _check(ports, EMPLOYEE_SIDE, _rename(alice_admin, EMPLOYEE_SESSION), method, uri)[0] == 401, (method, uri)
+        # 设备令牌（任何范围）在管理端口：不认；带 Authorization 一律 401
+        token = _mint_token(ports, "bob", scope="write")
+        h = [("Authorization", f"Bearer {token}")]
+        assert _check(ports, ADMIN_SIDE, alice_admin, method, uri, headers=h)[0] == 401, (method, uri)
+        # 员工端口上员工自己的会话：这道门按 v1.9 不拦人的会话，拦它的是后端按端口头判的那一道（403）；
+        # 门没有给它管理端口的身份：答复不带范围头、租户是 bob 自己的
+        status, resp = _check(ports, EMPLOYEE_SIDE, bob, method, uri)
+        assert (status, resp.get("X-Nexus-Tenant"), "X-Nexus-Scope" in resp) == (204, _ids(users)["bob"], False)
+        # 员工的只读令牌在员工端口：按范围表，写入与不在放行表里的都拒
+        rt = _mint_token(ports, "bob", scope="read")
+        rh = [("Authorization", f"Bearer {rt}"), ("X-Original-Method", method), ("X-Original-URI", uri)]
+        want = 204 if method == "GET" else 403
+        assert _side_raw(ports, EMPLOYEE_SIDE, "GET", "/api/auth/verify", headers=rh)[0] == want, (method, uri)
+
+
+def test_team_calls_are_refused_for_an_admin_who_must_change_the_password(ports, users):
+    assert _cli(users, "passwd", "alice", "--must-change").returncode == 0
+    time.sleep(2.6)
+    _, cookie, _ = _in(ports, ADMIN_SIDE, "alice")
+    for method, uri in TEAM_CALLS:
+        assert _check(ports, ADMIN_SIDE, cookie, method, uri)[0] == 401, (method, uri)
+
+
+def test_team_calls_match_the_whole_string_exactly(ports, users):
+    _, alone, _ = _in(ports, ADMIN_SIDE, "alice")
+    both = _viewing_bob(ports, ADMIN_SIDE, users)
+    variants = [("GET", "/api/core/team/private-folders/"), ("GET", "/api/core/team/private-folders?x=1"), ("GET", "/api/core/team/private-folders?"),
+                ("POST", "/api/core/team/private-folders/decision?x=1"), ("POST", "/api/core/team/private-folders/decision/"),
+                ("GET", "/api/core/Team/private-folders"), ("GET", "/api/core/team/Private-Folders"),
+                ("GET", "//api/core/team/private-folders"), ("GET", "/api/core/team//private-folders"),
+                ("GET", "/api/core/%74eam/private-folders"), ("GET", "/api/core/team/private-folders%2f"),
+                ("GET", "/api/core/team/private-folders/decision"), ("POST", "/api/core/team/private-folders"),
+                ("PUT", "/api/core/team/private-folders"), ("DELETE", "/api/core/team/private-folders"),
+                ("PUT", "/api/core/team/private-folders/decision"), ("GET", "/api/core/team"), ("GET", "/api/core/team/private-folders/x"),
+                ("GET", "/api/core/team/private-folders/decision/x"), ("HEAD", "/api/core/team/private-folders")]
+    for method, uri in variants:
+        for cookie in (alone, both):
+            status, h = _check(ports, ADMIN_SIDE, cookie, method, uri)
+            if cookie is both and status == 204:  # 看着成员时 GET / HEAD 的只读放行照 v1.6：带的是 bob 的租户和 read 范围，不是这两处的答复
+                assert h.get("X-Nexus-Scope") == "read", (method, uri)
+            else:
+                assert status == 403, (method, uri, status)
+    # 没有端口头（单端口的组装）：管理员会话是员工端口的会话，这两处不是什么特别的路径
+    assert _check(ports, None, alone, "POST", "/api/core/team/private-folders/decision")[0] in (401, 403)

@@ -205,3 +205,25 @@ def test_decision_rows_are_per_tenant(client):
     assert client.post(f"{PROPOSALS}/{prop['id']}/approve", headers=B).status_code == 404
     assert client.post(f"{PROPOSALS}/{prop['id']}/approve", headers=A).status_code == 200
     assert [r["user"] for r in db()["planner_audit"].find({"op": "approve"})] == ["ch_aaaa"]
+
+
+# ───────────────────────────── v2.73：名字总在 before 里
+
+def test_update_before_always_carries_the_name_even_when_only_other_keys_change(client):
+    _, project, (task,) = tree(client)
+    client.patch(f"{PLANNER}/tasks/{task['id']}", json={"done": True})
+    assert _entries(client, objectId=task["id"])[0]["before"] == {"name": task["name"], "done": False}
+    client.patch(f"{PLANNER}/projects/{project['id']}", json={"name": "新项目名"})
+    assert _entries(client, objectId=project["id"])[0]["before"] == {"name": project["name"]}
+
+
+def test_restore_and_purge_before_is_the_name_and_the_parent(client):
+    from _member_deletes_common import ADM, DELETED, EMP  # noqa: PLC0415
+
+    zone, project, (t1, t2) = tree(client, tasks=2)
+    for task in (t1, t2):
+        client.delete(f"{PLANNER}/tasks/{task['id']}", headers=EMP)
+    client.post(f"{DELETED}/restore", json={"objectType": "tasks", "objectId": t1["id"]}, headers=ADM)
+    client.post(f"{DELETED}/purge", json={"objectType": "tasks", "objectId": t2["id"]}, headers=ADM)
+    assert audit_rows(op="restore")[0]["before"] == {"name": t1["name"], "projectId": project["id"]}
+    assert audit_rows(op="purge")[0]["before"] == {"name": t2["name"], "projectId": project["id"]}

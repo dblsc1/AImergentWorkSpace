@@ -130,6 +130,26 @@ if [ -n "${HONEYCOMB_ADMIN_BASE:-}" ]; then
   check "alice 在管理端口恢复它" "$(code -b "$AA" "${J[@]}" -d "{\"objectType\":\"tasks\",\"objectId\":\"$BT\"}" "$ADM/$PL/deleted/restore")" 200
   check "bob 又看得到这个任务" "$("${C[@]}" -b "$BB" "$BASE/$PL/tasks" | grep -c "$BT" || true)" 1
   check "carol 的任务里没有 bob 的这个任务" "$("${C[@]}" -b "$A" "$BASE/$PL/tasks" | grep -c "$BT" || true)" 0
+
+  # ── 管理员一处看全待批准的私人文件夹（nexus-core v2.72 + auth.gate v1.13）。alice 先不看 bob ──
+  TF=api/core/team/private-folders
+  check "alice 不看 bob 了" "$(code -b "$AA" -c "$AA" "${J[@]}" -d '{}' "$ADM/api/auth/team/view")" 204
+  ASK2='{"path":"/home/bob/second diary","clientKey":"ci-pc"}'
+  FID2=$("${C[@]}" -b "$BB" "${J[@]}" -d "$ASK2" "$BASE/$PF" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))' 2>/dev/null || true)
+  check "bob 申请第二个文件夹" "$([ -n "$FID2" ] && echo yes || echo no)" yes
+  check "alice 没在看谁，也读得到跨员工的待批准清单（含 bob 的 id 和完整路径）" \
+    "$("${C[@]}" -b "$AA" "$ADM/$TF" | python3 -c 'import json,sys; print([(i["user"]=="'"$BOB_ID"'", i["path"]) for i in json.load(sys.stdin)["items"] if i["id"]=="'"$FID2"'"])')" \
+    "[(True, '/home/bob/second diary')]"
+  check "bob 在员工端口读不了跨员工清单" "$(code -b "$BB" "$BASE/$TF")" 403
+  check "bob 自带 X-Nexus-Port: admin 也读不了" "$(code -b "$BB" -H 'X-Nexus-Port: admin' "$BASE/$TF")" 403
+  TFD="{\"user\":\"$BOB_ID\",\"id\":\"$FID2\",\"decision\":\"approved\"}"
+  check "bob 在员工端口批准不了" "$(code -b "$BB" "${J[@]}" -d "$TFD" "$BASE/$TF/decision")" 403
+  check "bob 自带 X-Nexus-Port: admin 也批准不了" "$(code -b "$BB" -H 'X-Nexus-Port: admin' "${J[@]}" -d "$TFD" "$BASE/$TF/decision")" 403
+  check "alice 在管理端口批准" "$(code -b "$AA" "${J[@]}" -d "$TFD" "$ADM/$TF/decision")" 200
+  check "bob 自己的清单里它已批准" \
+    "$("${C[@]}" -b "$BB" "$BASE/$PF" | python3 -c 'import json,sys; print([f["status"] for f in json.load(sys.stdin)["folders"] if f["id"]=="'"$FID2"'"])')" "['approved']"
+  check "批准后待批准清单里没有它了" \
+    "$("${C[@]}" -b "$AA" "$ADM/$TF" | python3 -c 'import json,sys; print(sum(1 for i in json.load(sys.stdin)["items"] if i["id"]=="'"$FID2"'"))')" 0
 fi
 
 [ "$fail" = 0 ] && echo "✅ 多账号全部通过" || { echo "❌ 有失败"; exit 1; }

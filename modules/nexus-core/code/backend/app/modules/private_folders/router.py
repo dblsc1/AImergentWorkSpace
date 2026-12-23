@@ -12,6 +12,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
+from ...tenant import PATTERN
 from . import service
 
 PATH = "/agents/private-folders"
@@ -67,3 +68,20 @@ def decide_private_folder(body: FolderDecisionIn) -> dict:
 @router.put(f"{PATH}/allowed", dependencies=[Depends(service.require_admin_port)])
 def allow_private_folders(body: FoldersAllowedIn) -> dict:
     return service.set_allowed(body.allowed)
+
+
+TEAM_PATH = "/team/private-folders"
+
+
+class TeamFolderDecisionIn(FolderDecisionIn):
+    user: str = Field(pattern=PATTERN.pattern)  # 租户 id 的格式同 X-Nexus-Tenant
+
+
+@router.get(TEAM_PATH, dependencies=[Depends(service.require_admin_port)])
+def list_pending_private_folders_of_all_employees() -> dict:
+    return service.list_pending_across_tenants()
+
+
+@router.post(f"{TEAM_PATH}/decision", dependencies=[Depends(service.require_admin_port)])
+def decide_private_folder_of_an_employee(body: TeamFolderDecisionIn) -> dict:
+    return service.decide_in_tenant(body.user, body.id, body.decision)

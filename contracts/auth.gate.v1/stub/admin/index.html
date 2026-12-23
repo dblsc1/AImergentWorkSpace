@@ -59,6 +59,8 @@
   button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
   #problem { min-height: 0; padding: 10px 22px 0; color: var(--red); }
   #problem:empty { display: none; }
+  #note { padding: 10px 22px 0; color: var(--green); }
+  #note:empty { display: none; }
 
   table { width: 100%; border-collapse: collapse; }
   th { text-align: left; font-weight: 400; font-size: 12px; color: var(--muted); background: var(--fill); padding: 9px 14px; }
@@ -66,6 +68,12 @@
   td { padding: 12px 14px; border-bottom: 1px solid var(--line); }
   tr:last-child td { border-bottom: 0; }
   td.name { max-width: 0; width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  #pending-folders { overflow-x: auto; }
+  td.path { white-space: pre-wrap; overflow-wrap: anywhere; }
+  td.when { white-space: nowrap; color: var(--muted); }
+  td.decide { white-space: nowrap; }
+  td.decide .quiet + .quiet { margin-left: 8px; }
 
   .tag { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; background: var(--green-soft); color: var(--green); }
   .tag.off { background: var(--red-soft); color: var(--red); }
@@ -117,6 +125,7 @@
     <div id="pills"><span class="pill plain" id="count-pill"></span><span class="pill" id="viewing-pill" hidden></span><button type="button" class="quiet" id="stop-view" hidden>不看了</button></div>
   </header>
   <div id="problem" role="status"></div>
+  <div id="note" role="status"></div>
   <div id="body">
     <div id="retry" hidden><button type="button" class="go" id="retry-go">重试</button></div>
     <section id="overview" hidden>
@@ -124,6 +133,9 @@
         <div class="card"><b id="n-all">0</b><span>员工</span></div>
         <div class="card"><b id="n-on">0</b><span>在用</span></div>
         <div class="card"><b id="n-off">0</b><span>已停用</span></div>
+      </div>
+      <div class="card" id="pending-folders" style="margin-top:22px" hidden><h2>待批准的私人文件夹</h2>
+        <table><thead><tr><th>员工</th><th>路径</th><th>申请时间</th><th>操作</th></tr></thead><tbody id="folder-rows"></tbody></table>
       </div>
       <div class="card" style="margin-top:22px"><h2>员工</h2>
         <table><thead><tr><th>账号</th><th>状态</th><th>操作</th></tr></thead><tbody id="table-rows"></tbody></table>
@@ -147,7 +159,7 @@
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var team = null, resetId = null, framedId = null;
+  var team = null, folders = [], resetId = null, framedId = null;
 
   var ERRORS = {
     name_taken: "这个账号已经有了",
@@ -186,6 +198,13 @@
       }, function () { return { failed: errorLine(r.status) }; });
     }, function () { return { failed: errorLine(0) }; });
   }
+  // 待批准的私人文件夹（nexus-core v2.72）。读不出来就当没有：那一块不出现。
+  function loadFolders() {
+    return fetch("../api/core/team/private-folders", { credentials: "same-origin" }).then(function (r) {
+      if (!r.ok) return [];
+      return r.json().then(function (j) { return j && Array.isArray(j.items) ? j.items : []; }, function () { return []; });
+    }, function () { return []; });
+  }
   function showDenied() {
     $("rail").hidden = true; $("main").hidden = true; $("denied").hidden = false;
   }
@@ -219,13 +238,14 @@
   var refreshSeq = 0;
   function refresh() {
     var mine = ++refreshSeq;
-    return load().then(function (t) {
+    return Promise.all([load(), loadFolders()]).then(function (both) {
+      var t = both[0];
       if (t && t.failed) {
         $("problem").textContent = t.failed;
         if (!team) { $("retry").hidden = false; showShell(); }
         return null;
       }
-      if (t && mine === refreshSeq) { $("problem").textContent = ""; $("retry").hidden = true; team = t; draw(); }
+      if (t && mine === refreshSeq) { $("problem").textContent = ""; $("retry").hidden = true; team = t; folders = both[1]; draw(); }
       return t;
     });
   }
@@ -234,6 +254,7 @@
   // focus：{ id, act } 是成功后要回到的那张卡的那个按钮。
   function change(buttons, path, body, focus) {
     return guarded(buttons, function () {
+      $("note").textContent = "";
       return post(path, body).then(function (line) {
         $("problem").textContent = line || "";
         if (line) return false;
@@ -280,7 +301,7 @@
     guarded([b], function () {
       return postView(null).then(function (line) {
         if (line) { $("problem").textContent = line; return; }
-        return refresh().then(function () { location.replace("#staff"); });
+        return refresh().then(function () { if (location.hash === "#hive") location.replace("#staff"); });
       });
     });
   }
@@ -292,6 +313,48 @@
       if (ok && wasViewed) {
         postView(null).then(refresh).then(function () { location.replace("#staff"); route(); });
       }
+    });
+  }
+
+  function when(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    var two = function (n) { return ("0" + n).slice(-2); };
+    return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+  function decideFolder(f, decision, buttons) {
+    guarded(buttons, function () {
+      $("note").textContent = "";
+      return fetch("../api/core/team/private-folders/decision", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user: f.user, id: f.id, decision: decision })
+      }).then(function (r) {
+        if (r.status === 401) { toLogin(); return null; }
+        if (r.ok) return "";
+        return r.json().catch(function () { return {}; }).then(function (j) { return errorLine(r.status, j && j.error); });
+      }, function () { return errorLine(0); }).then(function (line) {
+        if (line === null) return;
+        return refresh().then(function () { $("problem").textContent = line; });  // 失败也重读：员工撤回了的那一项就不再列了
+      });
+    });
+  }
+  function drawFolders() {
+    var body = $("folder-rows"); body.textContent = "";
+    $("pending-folders").hidden = folders.length === 0;
+    var names = Object.create(null);   // 账号 id 当键：不认 __proto__ 这类名字
+    team.members.forEach(function (m) { names[m.id] = m.name; });
+    folders.forEach(function (f) {
+      var tr = document.createElement("tr");
+      var who = document.createElement("td"); who.textContent = names[f.user] || f.user;
+      var path = document.createElement("td"); path.className = "path"; path.textContent = f.path;
+      var at = document.createElement("td"); at.className = "when"; at.textContent = when(f.requestedAt);
+      var op = document.createElement("td"); op.className = "decide";
+      var yes = button("批准", "go", function () { decideFolder(f, "approved", [yes, no]); });
+      var no = button("拒绝", "quiet", function () { decideFolder(f, "rejected", [yes, no]); });
+      op.appendChild(yes); op.appendChild(no);
+      [who, path, at, op].forEach(function (td) { tr.appendChild(td); });
+      body.appendChild(tr);
     });
   }
 
@@ -327,6 +390,7 @@
           var value = pw.value; pw.value = "";
           change([ok, cancel], "/password", { user: m.id, password: value }, { id: m.id, act: "reset" }).then(function (done) {
             if (done === false) pw.focus();
+            if (done) $("note").textContent = "已重设 " + m.name + " 的密码";
           });
         });
         var cancel = button("取消", "quiet", function () { resetId = null; drawPeople(); focusCard({ id: m.id, act: "reset" }); });
@@ -357,7 +421,7 @@
     $("count-pill").textContent = "员工 " + team.members.length;
     var v = team.viewing;
     $("viewing-pill").hidden = !v; $("viewing-pill").textContent = v ? "正在看 " + v.name : "";
-    drawTable(); drawPeople();
+    drawTable(); drawFolders(); drawPeople();
     route();
   }
 
@@ -372,7 +436,7 @@
     $("staff").hidden = name !== "staff";
     $("body").hidden = hive;
     $("hive-view").hidden = !hive;
-    $("stop-view").hidden = !hive;
+    $("stop-view").hidden = !team.viewing;
     $("title").textContent = hive ? team.viewing.name : TITLES[name];
     ["overview", "staff"].forEach(function (k) {
       var a = $("go-" + k);
@@ -403,10 +467,12 @@
     var body = { name: name.value.trim(), password: pw.value };
     pw.value = "";
     guarded([$("create-go")], function () {
+      $("note").textContent = "";
       return post("", body).then(function (line) {
         $("problem").textContent = line || "";
         if (line) return;
         name.value = "";
+        $("note").textContent = "已新建 " + body.name;
         return refresh();
       });
     });

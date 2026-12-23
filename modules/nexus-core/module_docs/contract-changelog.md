@@ -121,3 +121,5 @@
 | 2026-12-23 | 仓主的设计第 4 节第 2 条：员工改动要留痕，管理员看得到改之前和改之后 | v2.69（追加式）：`planner_audit` 每条多 `before`；`activity` 里批准 / 不要一条提议或 AI 报告各留一条（`op` 多 `approve` / `reject` / `purge`，`objectType` 多 `proposals` / `reports`）。见「改动记录带上改之前的值，批准和不要也留一条」节 |
 | 2026-12-23 | 仓主的设计第 4 节第 5 条：员工网页顶上写最近一次同步到管理员的时刻 | v2.70（追加式）：`GET agents/last-report` 回这个租户最近一次上报被收下的时刻；集合 `agent_report_latest`。见「最近一次上报的时刻」节 |
 | 2026-12-23 | 仓主的设计第 4 节第 2 条：员工改不了 AI 上报的时间和 token（查出事件入口能造、能顶掉代理运行；办法 pub 定） | v2.71（追加式）：分了两个端口的部署里，员工一边的 `POST events` 不收 `agent.run.completed` / `source: agent-hook`（写进 `rejected`）；单端口照旧。见「分了两个端口时，员工一边的事件入口不收代理运行」节 |
+| 2026-12-23 | 仓主同意：管理面板概览上列出所有员工待批准的私人文件夹，能直接批（zero 实测：有人申请管理员不会知道） | v2.72（追加式）：`GET team/private-folders`（跨租户的待批准清单）、`POST team/private-folders/decision`，只在管理端口，谁能到由 auth.gate v1.13 定。见「管理员一处看全所有员工待批准的私人文件夹」节 |
+| 2026-12-23 | zero 实测 rc7：改动记录看不出动的是哪个对象，清除以后只剩编号 | v2.73（追加式）：审计 `update` 的 `before` 总带改之前的 `name`；对象的 `restore` 与 `purge` 的 `before` 带名字和上一级。见「改动记录里每条都带对象当时的名字」节 |
