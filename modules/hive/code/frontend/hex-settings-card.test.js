@@ -81,13 +81,7 @@ assert.strictEqual(S.folderCardShown({ allowed: false, folders: [] }, false), fa
 assert.strictEqual(S.folderCardShown({ allowed: true, folders: [] }, false), true);
 assert.strictEqual(S.folderCardShown(listed, false), true);
 assert.strictEqual(S.folderCardShown({ allowed: false, folders: [] }, true), true);
-// 员工已删除 / 改动记录（「三十八」12、13）
-assert.deepStrictEqual(["zones", "projects", "tasks", "x"].map(S.deletedKindWord), ["分区", "项目", "任务", ""]);
-assert.strictEqual(S.deletedList({ ok: false, status: 403, body: { detail: "x" } }), null);
-assert.strictEqual(S.deletedList({ ok: true, body: { total: 0 } }), null);
-assert.deepStrictEqual(S.deletedList({ ok: true, body: { total: 0, items: [] } }), []);
-assert.strictEqual(S.stampText("2026-12-23T06:32:00Z"), "12-23 14:32", "本地时间（TZ=Asia/Shanghai）");
-assert.strictEqual(S.stampText("not a date"), "");
+// 改动记录（「三十八」13）
 const nameOf = (type, id) => ({ "zones:z1": "学习", "zones:z2": "制作", "projects:p1": "数学" })[type + ":" + id] || null;
 const at = "2026-12-23T06:32:00Z";
 const row = (e) => ({ outcome: "applied", actor: "human", at, ...e });

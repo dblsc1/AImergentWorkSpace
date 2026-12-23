@@ -745,10 +745,22 @@
         return ra - rb;
       });
     }
+    // 员工已删除的分区 / 项目（opts.deleted = GET planner/deleted 的 items）：只在画的时候占格子，排在活的后面，
+    // 不进 tree、不进 projectCount / 热度 / 配色序号（hive.stage.v1「四十」）。cell.deleted 是那一条，cell.project 恒为 null。
+    var kept = opts.deleted || [];
+    var liveZoneCount = zones.length;
+    kept.filter(function (x) { return x.objectType === "zones" && !slotOf.hasOwnProperty(x.objectId); }).forEach(function (x, i) {
+      var z = Object.assign({}, x.document, { id: x.objectId, name: x.name, deleted: x });
+      slotOf[z.id] = liveZoneCount + i; zones.push(z);
+    });
     var projects = (tree && tree.projects) || [];
-    var byZone = {};
-    zones.forEach(function (z) { byZone[z.id] = []; });
+    var byZone = {}, keptSlots = {};
+    zones.forEach(function (z) { byZone[z.id] = []; keptSlots[z.id] = []; });
     projects.forEach(function (p) { if (byZone[p.zoneId]) byZone[p.zoneId].push(p); });
+    kept.forEach(function (x) {
+      var zid = (x.document && x.document.zoneId) || x.parentId;
+      if (x.objectType === "projects" && keptSlots[zid]) keptSlots[zid].push(x);
+    });
     // 分区内部：热的项目排前面 → 拿到本分区最靠内的那一格。
     // 并列时回落到项目自己的 order，保证结果稳定（同样的输入永远同样的图）。
     Object.keys(byZone).forEach(function (zid) {
@@ -767,7 +779,7 @@
     // 也就是说建项目的抓手是**蜂巢外的空白**，不是蜂巢里预留的一格
     // （落点在 hex-app.js::bindBlankPress）。这里回到只按项目数分格。
     // Math.max(1, n)：一个项目都没有的分区也占一格，否则分区本身会消失。
-    var counts = zones.map(function (z) { return Math.max(1, byZone[z.id].length); });
+    var counts = zones.map(function (z) { return Math.max(1, byZone[z.id].length + keptSlots[z.id].length); });
     // 扇区角度 ∝ 项目数；只有"内圈一个格位都够不着"的冷区拿一份角度下限补贴。
     var weights = subsidizeColdWeights(counts);
     var sectors = buildSectors(weights);
@@ -798,15 +810,18 @@
     var zoneModels = zones.map(function (zone, zi) {
       var paint = resolveZoneColor(zone, slotOf[zone.id]);
       var mine = byZone[zone.id];
+      var goneHere = keptSlots[zone.id];
       var zoneCells = blocks[zi].map(function (c, ci) {
         var project = mine[ci] || null;
+        var gone = project ? null : goneHere[ci - mine.length] || null;
         var cell = {
           q: c.q, r: c.r, ring: c.ring, angleDeg: c.angleDeg,
           zoneId: zone.id, zoneName: zone.name,
           color: paint.color, colorSlot: paint.slot, colorSource: paint.source,
           relaxed: !!c.relaxed,
           project: project,
-          placeholder: !project
+          deleted: gone, zoneDeleted: !!zone.deleted && !gone,
+          placeholder: !project && !gone
         };
         cells.push(cell);
         return cell;
@@ -825,7 +840,7 @@
       return {
         id: zone.id, name: zone.name,
         color: paint.color, colorSlot: paint.slot, colorSource: paint.source,
-        projectCount: mine.length,
+        projectCount: mine.length, deleted: zone.deleted || null,
         heat: +zoneHeat[zi].toFixed(4),
         sweepDeg: sectors[zi].sweep,
         startAngle: sectors[zi].start,

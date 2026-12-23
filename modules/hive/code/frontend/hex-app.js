@@ -29,6 +29,7 @@
   var G = window.NexusTableGtdData;
   var Ring = window.NexusTableHexRing;
   var B = window.NexusTableHexBorders;
+  var DEL = window.HexDeleted;            // 管理员看着成员时，员工删掉的东西（hex-deleted.js；只画，不进 state.tree）
   var C = window.NexusTableHexCards;      // 展开卡/格子的 HTML 生成（纯函数层）
   var S = window.NexusTableHexSprout;     // 空白处长按 → 长出一格 → 建项目
   var SK = window.NexusTableHexSpark;     // 中心圆环往项目格撒的轻粒子（纯装饰）   // 界线层（只画不改状态，拆在 hex-borders.js）
@@ -167,8 +168,8 @@
       // 热度：按半衰期加权的最近完成次数（人类：「经常有任务被完成的排得更靠近中心」）。
       state.heat = r[2].ok ? H.completionHeat((r[2].data || {}).items, state.tree) : {};
       state.current = r[3].ok ? r[3].data : null;
-      state.hive = H.buildHoneycomb(state.tree, { order: state.zoneOrder, heat: state.heat });
-      setStatus(state.hive.zones.length + " 个分区 · " +
+      state.hive = H.buildHoneycomb(state.tree, { order: state.zoneOrder, heat: state.heat, deleted: DEL && DEL.list() });
+      setStatus((state.tree.zones || []).length + " 个分区 · " +
         ((state.tree.projects || []).length) + " 个项目" +
         (treeRes.source === "cache" ? " · 用的是本地缓存" : "") +
         (r[1].ok ? "" : " · 待办读取失败") + (r[2].ok ? "" : " · 流水读取失败"));
@@ -196,20 +197,22 @@
 
   // 把一个已有元素改写成"这一格"。buildCell 和复用路径共用，避免两处漂移。
   function applyCell(el, cell) {
-    el.className = "hex-cell" + (cell.placeholder ? " is-placeholder" : "");
+    var gone = cell.deleted || cell.zoneDeleted;   // 员工已删除：灰着画，不认作项目（没有 data-project-id），也不是能长按新建的占位格
+    el.className = "hex-cell" + (cell.placeholder && !gone ? " is-placeholder" : "") + (gone ? " is-deleted" : "");
     // ⚠️ 格子写的是 **--zone-raw**，不是 --zone-color。
     // 自定义属性写成内联样式就**压过一切类规则**（连 !important 都得靠层叠特例），
     // 于是 .is-dimmed / .is-mate 这种"把这一格调灰一点"的分级就没地方落。
     // 多一层间接（CSS 里 .hex-cell{--zone-color: var(--zone-raw)}）之后，
     // 类规则可以正常改 --zone-color，而原色始终留在 --zone-raw 里可被引用。
     // 这也是"分级灰度不用 filter"的前提 —— 见 hex.css 的 .is-dimmed。
-    el.style.setProperty("--zone-raw", cell.color);
+    el.style.setProperty("--zone-raw", gone ? "var(--line)" : cell.color);
     // 深浅：外浅内深，按本分区圈数等比例落在固定区间（hex-data.js::zoneMix）
     el.style.setProperty("--zone-mix", (cell.mix == null ? H.DEPTH_MIX.max : cell.mix) + "%");
     el.dataset.zoneId = cell.zoneId;
     el.style.setProperty("--hex-clip", clipFor(cell.boundaryDirs));
     if (cell.project) el.dataset.projectId = cell.project.id;
     else delete el.dataset.projectId;
+    if (cell.deleted) el.dataset.deletedId = cell.deleted.objectId; else delete el.dataset.deletedId;
     el.innerHTML = C.cellInnerHtml(cell, "", cell.project ? state.todos[cell.project.id] : null);
     return el;
   }
@@ -243,6 +246,12 @@
     el.className = "hex-zone-label";
     el.style.setProperty("--zone-color", zone.color);
     el.dataset.zoneId = zone.id;
+    if (zone.deleted) {   // 员工已删除的分区：灰着，点名字露出「恢复」「彻底清除」；不能拖、不开规划面板
+      el.classList.add("is-deleted", "hd-gone"); el.style.setProperty("--zone-color", "var(--line)");
+      el.innerHTML = '<span class="hex-zone-pill hd-gone-name"></span><span class="hd-gone-mark">员工已删除</span>' + DEL.opsHtml(zone.deleted);
+      el.firstChild.textContent = zone.name;
+      return el;
+    }
     el.title = "拖动可以挪位置，双击回到默认位置";
     // 两层：外层只管定位（布局层往它的 inline transform 写 translate3d），
     // 气泡外观与编辑模式的摇晃 / 放大都在里面这层 —— 旋转缩放的中心才是气泡自己的中心。
@@ -264,7 +273,7 @@
   function rebuildHive(animate) {
     var keep = state.expandedId;
     state.expandedId = null;                    // 元素要被 applyCell 重写，展开态先摘干净
-    state.hive = H.buildHoneycomb(state.tree, { order: state.zoneOrder, heat: state.heat });
+    state.hive = H.buildHoneycomb(state.tree, { order: state.zoneOrder, heat: state.heat, deleted: DEL && DEL.list() });
     mount(true);
     L.apply(!!animate);
     if (keep && state.byId[keep]) { state.expandedId = null; expand(keep); }
@@ -312,6 +321,7 @@
       // 于是"展开一个空位来建项目"和"展开一个项目"是同一条路径。
       state.byId[item.id] = item;
       if (cell.project) state.byId[cell.project.id] = item;
+      if (cell.deleted) state.byId[cell.deleted.objectId] = item;
     });
 
     var center = keepCenter || buildCenter();
@@ -336,7 +346,7 @@
 
     state.hive.zones.forEach(function (zone) {
       var el = buildLabel(zone);
-      Z.bind(el);
+      if (!zone.deleted) Z.bind(el);
       camEl.appendChild(el);
       state.labels.push({ el: el, zone: zone });
     });
@@ -409,7 +419,8 @@
     // 判据是"byId 指的是不是我"，不是"我的项目 id 等不等" —— 后者把占位格
     // 整个排除在外了，而占位格展开之后正是建项目的表单。
     if (state.expandedId && state.byId[state.expandedId] === item) {
-      body = cell.project
+      body = cell.deleted ? DEL.projectPanelHtml(cell.deleted, cell.zoneName, DEL.list(), DEL.openId())
+        : cell.project
         ? C.detailHtml(projectById(cell.project.id) || cell.project, cell.zoneName,
                        { todos: state.todos[cell.project.id], completions: state.completions })
         : C.newProjectHtml(cell);
@@ -418,7 +429,7 @@
     // 静置档那个「（空）」是说"这儿没东西"，展开档要说的是"你在建什么"。
     var titleEl = item.el.querySelector(".hex-title");
     if (titleEl) {
-      titleEl.textContent = cell.project ? cell.project.name : (body ? "新建项目" : "（空）");
+      titleEl.textContent = cell.deleted ? cell.deleted.name : cell.project ? cell.project.name : (body ? "新建项目" : "（空）");
       // 标题＝改名入口，但**只在展开档**（人类 2026-09-14：「六边形鼠标点击大视角
       // 加一个改名入口，点击标题可以改名」）。收起时不能挂 data-hex-action ——
       // 上面那条 click 委托见到它就 return 交给 hex-crud.js，于是整格点不开了。
@@ -724,6 +735,7 @@
       // 旁边那格却点偏了"变成"莫名其妙弹出建项目表单"。
       if (cell.classList.contains("is-placeholder") &&
           !cell.classList.contains("is-expanded")) return;
+      if (cell.classList.contains("is-deleted") && !cell.dataset.deletedId) return;   // 空着的已删除分区：没有可开的
       if (cell.classList.contains("is-expanded")) return;
       // 长按刚开过火：这一次 click 是它的尾巴，别再展开。
       if (T.swallowClickAfterPress()) { state.handledClickAt = ev.timeStamp; return; }
@@ -739,7 +751,7 @@
       // 这一次 click 已经由本处理器消化掉了，下面那个"点空白处收起"的
       // document 监听必须放行它 —— 见下面注释里的真 bug。
       state.handledClickAt = ev.timeStamp;
-      expand(cell.dataset.projectId);   // 占位格走长按，不会走到这里
+      expand(cell.dataset.projectId || cell.dataset.deletedId);   // 占位格走长按，不会走到这里
     });
     // 长按：pointer 一套覆盖鼠标与触摸。move/up/cancel 挂 window，
     // 因为手指经常在元素外面抬起来。
@@ -899,6 +911,12 @@
     // 不重算 FLIP 会拿这堆 0 去算位移，切回来整张图会飞一下。
     relayout: function () { clearHover(true); L.apply(false); }
   };
+
+  // 员工已删除的清单变了：恢复了的要连树一起重读，其余只重画
+  window.addEventListener("hive:deleted-changed", function (ev) {
+    if (!state.hive) return;
+    if (ev.detail && ev.detail.restored) refresh(true); else rebuildHive(false);
+  });
 
   function boot() {
     if (!$("#hive")) return;          // 这一页没有蜂巢容器，静默不启动

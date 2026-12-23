@@ -200,7 +200,7 @@
   function onPressDown(ev) {
     pressCancel();
     if (ev.button !== undefined && ev.button !== 0) return;
-    if (ev.target.closest("[data-hex-action], input, textarea, button")) return;
+    if (ev.target.closest("[data-hex-action], input, textarea, button, .hd-gone")) return;
     var card = ev.target.closest(".hex-todo-card[data-task-id]");
     var cell = ev.target.closest(".hex-cell");
     if (!cell || cell.classList.contains("hex-center")) return;
