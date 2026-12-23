@@ -45,6 +45,8 @@ from .modules.planner.unified_router import router as planner_unified_router
 from .modules.prefs.router import router as prefs_router
 from .modules.prefs.service import ConflictError as PrefsConflictError
 from .modules.projector.rebuild import backfill_lanes_if_empty
+from .modules.last_report.middleware import LastReportMiddleware
+from .modules.last_report.router import router as last_report_router
 from .modules.private_folders.router import router as private_folders_router
 from .modules.private_usage.router import router as private_usage_router
 from .modules.restore.router import router as restore_router
@@ -86,6 +88,8 @@ app = FastAPI(
     summary="切片 1「金链路」：events 入口 + timer + proj_current 投影 + 两条读端。",
     lifespan=lifespan,
 )
+# v2.70：最里层，响应开始时租户还在（要先于下面两个加）。
+app.add_middleware(LastReportMiddleware)
 # 租户在任何路由之前定下（契约 v2.0「按租户分数据」，app/tenant.py）。
 app.add_middleware(TenantMiddleware)
 # v2.19：调用方范围（report / read / write、匿名）同样在任何路由之前拦（app/scope.py）。
@@ -112,6 +116,7 @@ def health() -> dict[str, str]:
 app.include_router(events_router, prefix=API_PREFIX)
 app.include_router(timer_router, prefix=API_PREFIX)
 app.include_router(agents_router, prefix=API_PREFIX)  # v2.1 AI 代理运行
+app.include_router(last_report_router, prefix=API_PREFIX)  # v2.70 最近一次上报的时刻
 app.include_router(private_folders_router, prefix=API_PREFIX)  # v2.66 私人文件夹清单
 app.include_router(private_usage_router, prefix=API_PREFIX)  # v2.66 私人文件夹只报用量
 app.include_router(sessions_router, prefix=API_PREFIX)  # v2.11 改挂未分类时间
