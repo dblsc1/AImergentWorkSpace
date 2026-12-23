@@ -565,15 +565,6 @@
         chList.appendChild(li);
       });
     }
-    // 管理员只能看：会写的三张卡（AI 权限、分类、活动检测）里的控件整个禁用（不藏）；私人文件夹卡是管理员自己的，不动
-    function lockWrites() {
-      [perm, tier, det].forEach(function (c) {
-        if (c.querySelector(".hs-lock")) return;
-        var box = el("fieldset", "hs-lock");
-        [].slice.call(c.children).forEach(function (n) { if (n.tagName !== "H3") box.appendChild(n); });
-        box.disabled = true; c.appendChild(box);
-      });
-    }
     function loadChanges() {
       if (!pfViewing) { chPaint(null); return Promise.resolve(); }   // 不再看成员：卡收掉
       return ((window.HexDeleted && window.HexDeleted.ready) || Promise.resolve()).then(function () {
@@ -615,7 +606,7 @@
           // 管理员在看成员时令牌接口按管理员自己的会话答：只藏「Agent 令牌」、不请求它；me 读不到或没有 viewing：照常
           pfViewing = !!(r.ok && r.body && r.body.viewing);
           if (!pfViewing) loadTokens();
-          loadFolders(); loadChanges(); if (pfViewing) lockWrites();
+          loadFolders(); loadChanges();
           pw.hidden = !(r.ok && hasOwnAccount(r.body));
           loadAccount(); loadRules(); loadDevices();
         });

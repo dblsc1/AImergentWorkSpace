@@ -42,9 +42,7 @@
       '<div class="hd-gone-head"><span class="hd-gone-mark">员工已删除</span>' + opsHtml(x) + "</div>" +
       '<ul class="hex-list hd-gone-list">' + taskRowsHtml(items, x.objectId, openId) + "</ul></div>";
   }
-  /** 管理员看着员工的蜂巢时页面顶上固定的那一行；不是在看别人 = 空串 */
-  function viewingLineText(me) { return me && me.viewing ? "正在看 " + (me.viewing.name || me.viewing.id || "") + " 的蜂巢，只能看" : ""; }
-  var P = { viewingLineText: viewingLineText, deletedList: deletedList, stampText: stampText, tasksOf: tasksOf, opsHtml: opsHtml, taskRowsHtml: taskRowsHtml, projectPanelHtml: projectPanelHtml };
+  var P = { deletedList: deletedList, stampText: stampText, tasksOf: tasksOf, opsHtml: opsHtml, taskRowsHtml: taskRowsHtml, projectPanelHtml: projectPanelHtml };
   if (typeof module !== "undefined" && module.exports) { module.exports = P; return; }
 
   // ── 读与写 ──
@@ -61,10 +59,8 @@
   // 只有管理员看着成员时才读（别的情形一个请求也不发，员工端口上它本来就回 403）
   var ready = fetch(BASE + "api/auth/me", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }, function () { return null; }).then(function (me) {
     viewing = !!(me && me.viewing && me.port !== "employee");
-    if (viewing) {   // 只看：body.is-viewing 让 CSS 藏起会被拒的入口（hex-deleted.css），data.js 的失败字也看它
+    if (viewing) {   // body.is-viewing 让 CSS 藏起两个会被拒的新建入口（hex-deleted.css），data.js 的失败字也看它
       document.body.classList.add("is-viewing");
-      var line = document.getElementById("viewingLine");
-      if (line) { line.textContent = viewingLineText(me); line.hidden = false; }
     }
     return viewing ? load().then(function () { if (items.length) fire(false); }) : null;
   }).catch(function () {});

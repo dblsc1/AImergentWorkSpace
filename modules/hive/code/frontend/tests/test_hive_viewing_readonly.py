@@ -1,4 +1,4 @@
-"""管理员看着员工的蜂巢时，页面不摆会被拒的写入口、固定一行「正在看 X 的蜂巢，只能看」（hive.stage.v1「四十一」）。普通用户与员工端口一点不变。"""
+"""管理员看着员工的蜂巢时，页面不摆会被拒的两个新建入口（hive.stage.v1「四十一」）；管理员能做的（导入数据、三张设置卡、私人文件夹）照常。普通用户与员工端口一点不变。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from test_hive_settings_card import FolderStub, _open_settings
 from test_hive_stage import base, browser, open_stage  # noqa: F401
 
 SHOTS = os.environ.get("DELETED_IN_PLACE_SHOTS", "")
-LOCKED_CARDS = ["permissions", "tiers", "detector"]
+ADMIN_MAY_WRITE_CARDS = ["permissions", "private-folders"]
 
 
 def _setup(viewing: bool, port: str | None = "admin") -> Any:
@@ -32,11 +32,11 @@ def _controls(st: Any, card: str) -> list[bool]:
     return st.page.locator(f'[data-card="{card}"] input, [data-card="{card}"] select, [data-card="{card}"] textarea, [data-card="{card}"] button').evaluate_all("els => els.map(e => e.matches(':disabled'))")
 
 
-def test_viewing_hides_the_write_entry_points_shows_the_line_and_disables_the_write_cards(browser, base) -> None:  # noqa: F811  四十一
+def test_viewing_hides_the_two_create_entry_points_and_leaves_what_the_admin_may_do(browser, base) -> None:  # noqa: F811  四十一
     with open_stage(browser, base, width=1600, setup=_setup(True)) as st:
         st.page.wait_for_function("() => document.body.classList.contains('is-viewing')")
-        assert st.page.locator("#viewingLine").inner_text() == "正在看 小王 的蜂巢，只能看"
-        assert not st.page.locator("#newZone").is_visible() and not st.page.locator("#importData").is_visible()
+        assert not st.page.locator("#newZone").is_visible()
+        assert st.page.locator("#importData").is_visible()       # 导入数据只在管理端口做（v2.67）：管理员看着成员时要用
         assert st.page.locator("#exportData").is_visible() and st.page.locator("#refreshTree").is_visible()
         st.page.locator(".hex-cell[data-project-id=p_math]").click()
         st.page.wait_for_selector(".hex-cell.is-expanded .pr-row")
@@ -48,13 +48,9 @@ def test_viewing_hides_the_write_entry_points_shows_the_line_and_disables_the_wr
         st.page.clock.run_for(100)
         _open_settings(st, viewing={"id": "u2", "name": "小王"})
         st.page.wait_for_selector('[data-card="private-folders"]:not([hidden])')
-        st.page.wait_for_selector('[data-card="permissions"] .hs-lock')
-        for card in LOCKED_CARDS:
+        for card in ADMIN_MAY_WRITE_CARDS:                         # 三张设置卡改的是成员的设置（auth.gate v1.7），私人文件夹卡是管理员自己的
             flags = _controls(st, card)
-            assert flags and all(flags), (card, flags)           # 禁用，不是藏
-            assert st.page.locator(f'[data-card="{card}"]').is_visible()
-        folders = _controls(st, "private-folders")
-        assert folders and not any(folders)                      # 管理员自己的：开关、批准、拒绝照常可点
+            assert flags and not any(flags), (card, flags)
 
 
 def test_ordinary_user_and_employee_port_see_everything_as_before(browser, base) -> None:  # noqa: F811  四十一
@@ -62,7 +58,6 @@ def test_ordinary_user_and_employee_port_see_everything_as_before(browser, base)
         with open_stage(browser, base, width=1600, setup=_setup(viewing, port)) as st:
             st.page.wait_for_timeout(400)
             assert not st.page.evaluate("() => document.body.classList.contains('is-viewing')")
-            assert st.page.locator("#viewingLine").evaluate("e => e.hidden && e.textContent === ''")
             assert st.page.locator("#newZone").is_visible()
             if port != "employee":
                 assert st.page.locator("#importData").is_visible()
@@ -73,7 +68,7 @@ def test_ordinary_user_and_employee_port_see_everything_as_before(browser, base)
             st.page.clock.run_for(100)
             _open_settings(st)
             st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
-            assert st.page.locator(".hs-lock").count() == 0 and not any(_controls(st, "permissions"))
+            assert not any(_controls(st, "permissions"))
 
 
 def test_a_403_without_detail_reads_cannot_edit_only_while_viewing(browser, base) -> None:  # noqa: F811  四十一

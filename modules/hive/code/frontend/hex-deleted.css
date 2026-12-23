@@ -1,7 +1,6 @@
-/* 管理员看着员工的蜂巢（body.is-viewing，hex-deleted.js 打上）：藏起会被拒的入口 */
-body.is-viewing #newZone, body.is-viewing #importData, body.is-viewing .pr-newslot { display: none !important; }
-.hs-lock { border: 0; margin: 0; padding: 0; min-width: 0; }
-.hs-lock:disabled { opacity: .6; }
+/* 管理员看着员工的蜂巢（body.is-viewing，hex-deleted.js 打上）：藏起会被拒的两个新建入口。
+   「导入数据」和三张设置卡是管理员能做的（auth.gate v1.7、v1.11），不动 */
+body.is-viewing #newZone, body.is-viewing .pr-newslot { display: none !important; }
 /* hive · 员工已删除（hex-deleted.js，hive.stage.v1「四十」）：灰着画，只用现有变量 */
 .hex-cell.is-deleted { opacity: .6; }
 .hex-cell.is-deleted.is-expanded { opacity: 1; }

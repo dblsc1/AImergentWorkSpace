@@ -49,8 +49,4 @@ assert.deepStrictEqual(drawn.zones[2].deleted && drawn.zones[2].deleted.objectId
 assert.strictEqual(drawn.zones[0].deleted, null);
 const empty = H.buildHoneycomb(tree, { deleted: [gone[1]] });
 assert.deepStrictEqual(empty.cells.filter((c) => c.zoneDeleted).length, 1, "只有分区被删、名下没有被删的项目：一个空格");
-assert.strictEqual(X.viewingLineText({ viewing: { id: "u2", name: "小王" } }), "正在看 小王 的蜂巢，只能看");
-assert.strictEqual(X.viewingLineText({ viewing: { id: "u2" } }), "正在看 u2 的蜂巢，只能看");
-assert.strictEqual(X.viewingLineText({ user: { id: "u1" } }), "");
-assert.strictEqual(X.viewingLineText(null), "");
 console.log("hex-deleted.test.js ok");
