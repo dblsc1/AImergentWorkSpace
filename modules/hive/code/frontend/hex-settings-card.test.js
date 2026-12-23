@@ -81,4 +81,49 @@ assert.strictEqual(S.folderCardShown({ allowed: false, folders: [] }, false), fa
 assert.strictEqual(S.folderCardShown({ allowed: true, folders: [] }, false), true);
 assert.strictEqual(S.folderCardShown(listed, false), true);
 assert.strictEqual(S.folderCardShown({ allowed: false, folders: [] }, true), true);
+// 员工已删除 / 改动记录（「三十八」12、13）
+assert.deepStrictEqual(["zones", "projects", "tasks", "x"].map(S.deletedKindWord), ["分区", "项目", "任务", ""]);
+assert.strictEqual(S.deletedList({ ok: false, status: 403, body: { detail: "x" } }), null);
+assert.strictEqual(S.deletedList({ ok: true, body: { total: 0 } }), null);
+assert.deepStrictEqual(S.deletedList({ ok: true, body: { total: 0, items: [] } }), []);
+assert.strictEqual(S.stampText("2026-12-23T06:32:00Z"), "12-23 14:32", "本地时间（TZ=Asia/Shanghai）");
+assert.strictEqual(S.stampText("not a date"), "");
+const nameOf = (type, id) => ({ "zones:z1": "学习", "zones:z2": "制作", "projects:p1": "数学" })[type + ":" + id] || null;
+const at = "2026-12-23T06:32:00Z";
+const row = (e) => ({ outcome: "applied", actor: "human", at, ...e });
+const audit = [
+  row({ op: "update", objectType: "tasks", objectId: "t1", changes: { name: "新名" }, before: { name: "旧名" } }),
+  row({ op: "update", objectType: "projects", objectId: "p1", actor: "ai", changes: { zoneId: "z2" }, before: { zoneId: "z1" } }),
+  row({ op: "update", objectType: "tasks", objectId: "t1", changes: { projectId: "p_gone" }, before: { projectId: "p1" } }),
+  row({ op: "update", objectType: "projects", objectId: "p1", changes: { name: "B", zoneId: "z2", status: "done" }, before: { name: "A", zoneId: "z1", status: "active" } }),
+  row({ op: "update", objectType: "tasks", objectId: "t1", changes: { done: true }, before: { done: false } }),   // 不是要的键
+  row({ op: "update", objectType: "tasks", objectId: "t1", outcome: "denied", changes: { name: "x" }, before: {} }),
+  row({ op: "update", objectType: "tasks", objectId: "t1", changes: { name: "旧行" }, before: {} }),            // 老行：before 为空
+  row({ op: "delete", objectType: "tasks", objectId: "t9", before: { name: "被删的", projectId: "p1" }, changes: {} }),
+  row({ op: "approve", objectType: "proposals", objectId: "x", changes: { kind: "task", name: "提案名" }, before: {} }),
+  row({ op: "reject", objectType: "reports", objectId: "y", actor: "ai", changes: { kind: "daily", name: "报告名" }, before: {} }),
+  row({ op: "restore", objectType: "zones", objectId: "z1", changes: {}, before: {} }),
+  row({ op: "purge", objectType: "projects", objectId: "p_x", changes: {}, before: {} }),
+  row({ op: "create", objectType: "tasks", objectId: "t2", changes: { name: "n" }, before: {} }),
+  row({ op: "delete", objectType: "snapshot", objectId: "s", changes: {}, before: {} }),
+];
+const shown = S.changeRows(audit, nameOf).map((r) => [r.time, r.who, r.what, ...r.values]);
+assert.deepStrictEqual(shown, [
+  ["12-23 14:32", "人", "改名", "旧名 → 新名"],
+  ["12-23 14:32", "AI", "移动", "学习 → 制作"],
+  ["12-23 14:32", "人", "改归属", "数学 → p_gone"],
+  ["12-23 14:32", "人", "改名、移动", "改名：A → B", "移动：学习 → 制作"],
+  ["12-23 14:32", "人", "改名", "— → 旧行"],
+  ["12-23 14:32", "人", "删除", "被删的"],
+  ["12-23 14:32", "人", "批准", "提案名"],
+  ["12-23 14:32", "AI", "不要", "报告名"],
+  ["12-23 14:32", "人", "恢复", "→ 学习"],
+  ["12-23 14:32", "人", "彻底清除", "p_x"],
+]);
+const many = Array.from({ length: 130 }, (_, i) => row({ op: "delete", objectType: "tasks", objectId: "t" + i, before: { name: "n" + i }, changes: {} }));
+const limited = S.changeRows(many, nameOf);
+assert.strictEqual(limited.length, 100);
+assert.strictEqual(limited[0].values[0], "n0", "新的在前：保留服务端给的顺序，取前 100");
+assert.deepStrictEqual(S.changeRows(null, nameOf), []);
+assert.deepStrictEqual(S.changeRows([null, undefined], nameOf), []);   // 清单里混进空项不炸
 console.log("hex-settings-card.test.js ok");

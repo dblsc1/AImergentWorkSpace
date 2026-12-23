@@ -416,6 +416,23 @@
     });
   }
 
+  // 员工端口的蜂巢页顶上那一行（hive.stage.v1「三十九」）：agents/last-report 的 at → 文字。
+  // at 是 ISO UTC；是本地的今天写 HH:mm，否则 MM-DD HH:mm。null = 还没同步；其余（读不到）= 空串，不出这一行。
+  function syncLineText(at, now) {
+    if (at === null) return "还没有同步到管理员";
+    if (typeof at !== "string" || isNaN(Date.parse(at))) return "";
+    var d = new Date(at), n = now || new Date();
+    var clock = pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+    var sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+    return "已同步到管理员，最近一次 " + (sameDay ? clock : pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + clock);
+  }
+  // 读 agents/last-report：回 {at}（at 为 ISO 字符串或 null），读不到或回答里没有 at 这个键 = null。从不 reject。
+  function fetchLastReport(options) {
+    return request(resolveFetch(options), "GET", BASE + "api/core/agents/last-report").then(function (r) {
+      return r.ok && r.data && typeof r.data === "object" && "at" in r.data ? { at: r.data.at } : null;
+    });
+  }
+
   // 下载文件名：honeycomb-export-<日期>.json，日期取自响应体的 exportedAt
   // （服务端生成，contract.md v1.3 明文），**不用本地 new Date() 拼**——
   // 客户端时钟/时区不准会让文件名的日期与响应内容的 exportedAt 不一致。
@@ -561,6 +578,8 @@
     fetchExport: fetchExport,
     restoreSnapshot: restoreSnapshot,
     fetchGatewayPort: fetchGatewayPort,
+    syncLineText: syncLineText,
+    fetchLastReport: fetchLastReport,
     exportFileName: exportFileName,
     ARCHIVE_DEFAULT_LIMIT: ARCHIVE_DEFAULT_LIMIT,
     buildArchiveUrl: buildArchiveUrl,

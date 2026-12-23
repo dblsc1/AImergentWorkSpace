@@ -116,16 +116,54 @@
   }
   /** 这张卡出不出：自己看自己时 allowed 为假且清单为空不出；管理员看成员总是出 */
   function folderCardShown(list, viewing) { return !!list && (viewing || list.allowed || list.folders.length > 0); }
-  var S = { folderStatusWord: folderStatusWord, folderButtons: folderButtons, folderList: folderList, folderCardShown: folderCardShown, passwordWhy: passwordWhy, hasOwnAccount: hasOwnAccount, NEW_DEVICE_DEFAULTS: NEW_DEVICE_DEFAULTS, SCOPE_NAME: SCOPE_NAME, DEFAULTS: DEFAULTS, snippets: snippets, day: day, describe: describe, accountDoc: accountDoc, validate: validate, checkPattern: checkPattern, lines: lines, getPath: getPath, setPath: setPath, withPresence: withPresence, why: why };
+  // 员工已删除 / 改动记录（「三十八」12、13）
+  var DELETED_KIND = { zones: "分区", projects: "项目", tasks: "任务" };
+  function deletedKindWord(type) { return DELETED_KIND[type] || ""; }
+  /** GET planner/deleted 的回答 → 清单（数组）或 null（403 / 读不到 = 不出卡） */
+  function deletedList(res) { return res && res.ok && res.body && Array.isArray(res.body.items) ? res.body.items : null; }
+  /** ISO 时刻 → 本地 MM-DD HH:mm */
+  function stampText(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    var two = function (n) { return (n < 10 ? "0" : "") + n; };
+    return two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+  var CHANGE_KEY = { name: ["改名", null], zoneId: ["移动", "zones"], projectId: ["改归属", "projects"] };
+  var CHANGE_OP = { delete: "删除", approve: "批准", reject: "不要", restore: "恢复", purge: "彻底清除" };
+  var CHANGE_TYPES = ["zones", "projects", "tasks", "proposals", "reports"];
+  var CHANGE_LIMIT = 100;
+  /** GET planner/audit 的回答（新的在前）→ 要显示的行：[{time, who, what, values: [字]}]。nameOf(类型, id) → 名字或 null */
+  function changeRows(items, nameOf) {
+    var rows = [];
+    (items || []).forEach(function (e) {
+      if (!e || rows.length >= CHANGE_LIMIT || e.outcome !== "applied" || CHANGE_TYPES.indexOf(e.objectType) < 0) return;
+      var changes = e.changes || {}, before = e.before || {}, what, values;
+      if (e.op === "update") {
+        var keys = Object.keys(CHANGE_KEY).filter(function (k) { return k in changes; });
+        if (!keys.length) return;
+        var show = function (k, v) { var kind = CHANGE_KEY[k][1]; return v === undefined || v === null || v === "" ? "—" : String(kind ? nameOf(kind, v) || v : v); };
+        what = keys.map(function (k) { return CHANGE_KEY[k][0]; }).join("、");
+        values = keys.map(function (k) { return (keys.length > 1 ? CHANGE_KEY[k][0] + "：" : "") + show(k, before[k]) + " → " + show(k, changes[k]); });
+      } else if (CHANGE_OP[e.op]) {
+        what = CHANGE_OP[e.op];
+        var name = changes.name || before.name || nameOf(e.objectType, e.objectId) || e.objectId;
+        values = [e.op === "restore" ? "→ " + name : name];
+      } else return;
+      rows.push({ time: stampText(e.at), who: e.actor === "ai" ? "AI" : "人", what: what, values: values });
+    });
+    return rows;
+  }
+  var S = { deletedKindWord: deletedKindWord, deletedList: deletedList, stampText: stampText, changeRows: changeRows, folderStatusWord: folderStatusWord, folderButtons: folderButtons, folderList: folderList, folderCardShown: folderCardShown, passwordWhy: passwordWhy, hasOwnAccount: hasOwnAccount, NEW_DEVICE_DEFAULTS: NEW_DEVICE_DEFAULTS, SCOPE_NAME: SCOPE_NAME, DEFAULTS: DEFAULTS, snippets: snippets, day: day, describe: describe, accountDoc: accountDoc, validate: validate, checkPattern: checkPattern, lines: lines, getPath: getPath, setPath: setPath, withPresence: withPresence, why: why };
   if (typeof module !== "undefined" && module.exports) { module.exports = S; return; }
   window.HexSettingsCard = S;
 
   // ── DOM ──
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 
-  // o: {base}（站点前缀，缺省 self.HONEYCOMB_BASE）
+  // o: {base（站点前缀，缺省 self.HONEYCOMB_BASE）, nameOf(类型, id)（页面的树里的名字，没有回 null）, refreshTree()（恢复后重读页面的数据）}
   S.create = function (o) {
-    var BASE = (o && o.base) || (typeof self !== "undefined" && self.HONEYCOMB_BASE) || "/";
+    o = o || {};
+    var BASE = o.base || (typeof self !== "undefined" && self.HONEYCOMB_BASE) || "/";
     var AUTH = BASE + "api/auth/", CORE = BASE + "api/core/";
     var dead = false, secret = "", acct = null, rulesDoc = null, busy = false;
     var root = el("div", "hs-section"); root.dataset.card = "settings";  root.appendChild(el("h2", "hs-title", "设置"));
@@ -511,6 +549,86 @@
     }
     pfAllowed.addEventListener("change", function () { pfSend("/allowed", "PUT", { allowed: pfAllowed.checked }); });
 
+    // ── 员工已删除 / 改动记录（只在管理员看成员时；名字来自员工的数据：只 textContent，id 只进请求体） ──
+    // 两张卡不在管理员看成员时连 DOM 里都没有：显示时才接进 root（排在「私人文件夹」后、「密码」前），藏起来就摘掉
+    function lazyCard(key, title) { var c = el("section", "hp-card hs-card"); c.dataset.card = key; c.appendChild(el("h3", "", title)); return c; }
+    function showCard(c, shown, before) { if (shown && !c.parentNode) root.insertBefore(c, before); else if (!shown && c.parentNode) root.removeChild(c); }
+    var dl = lazyCard("deleted", "员工已删除"), dlList = el("ul", "hs-folders"), dlMsg = msgLine(dl);
+    dl.insertBefore(dlList, dlMsg);
+    var ch = lazyCard("changes", "改动记录"), chList = el("ul", "hs-folders");
+    ch.appendChild(chList);
+    var dlBody = null, dlBusy = false;
+    function nameOf(type, id) {
+      var kept = (dlBody || []).filter(function (x) { return x.objectType === type && x.objectId === id; })[0];
+      return (o.nameOf && o.nameOf(type, id)) || (kept && kept.name) || null;   // 页面的树里有的用树里的，已删除的从清单里找
+    }
+    function emptyLine(list) { var li = el("li", "hs-item"); li.appendChild(el("span", "", "没有")); list.appendChild(li); }
+    function dlPaint() {
+      var shown = !!(pfViewing && dlBody);
+      showCard(dl, shown, ch.parentNode || pw);
+      if (!shown) return;
+      dlList.textContent = "";
+      if (!dlBody.length) emptyLine(dlList);
+      dlBody.forEach(function (x) {
+        var li = el("li", "hs-item");
+        li.appendChild(el("span", "hs-scope", deletedKindWord(x.objectType)));
+        var name = String(x.name || x.objectId);
+        li.appendChild(el("span", "hs-item-name", name));
+        if (x.parentName) li.appendChild(el("span", "hs-item-meta", String(x.parentName)));
+        li.appendChild(el("span", "hs-item-meta", stampText(x.deletedAt)));
+        [["恢复", "restore"], ["彻底清除", "purge"]].forEach(function (b) {
+          var btn = el("button", b[1] === "purge" ? "hs-btn hs-danger" : "hs-btn", b[0]); btn.type = "button"; btn.disabled = dlBusy;
+          btn.addEventListener("click", function () {
+            if (b[1] === "purge" && !window.confirm("彻底清除「" + name + "」？\n清除后不能再恢复。")) return;
+            dlSend(b[1], { objectType: x.objectType, objectId: x.objectId });
+          });
+          li.appendChild(btn);
+        });
+        dlList.appendChild(li);
+      });
+    }
+    function chPaint(items) {
+      var shown = !!(pfViewing && items);
+      showCard(ch, shown, pw);
+      if (!shown) return;
+      chList.textContent = "";
+      var rows = changeRows(items, nameOf);
+      if (!rows.length) emptyLine(chList);
+      rows.forEach(function (r) {
+        var li = el("li", "hs-item");
+        li.appendChild(el("span", "hs-item-meta", r.time)); li.appendChild(el("span", "hs-scope", r.who)); li.appendChild(el("span", "hs-label", r.what));
+        r.values.forEach(function (v) { li.appendChild(el("span", "hs-item-name", v)); });
+        chList.appendChild(li);
+      });
+    }
+    function loadDeleted() {
+      return request(CORE + "planner/deleted", "GET").then(function (r) {
+        if (dead) return;
+        dlBody = deletedList(r); dlPaint();
+      });
+    }
+    function loadChanges() {
+      return request(CORE + "planner/audit?limit=500", "GET").then(function (r) {
+        if (dead) return;
+        chPaint(r.ok && r.body && Array.isArray(r.body.items) ? r.body.items : null);
+      });
+    }
+    function loadDeletedAndChanges() {
+      if (pfViewing) return loadDeleted().then(loadChanges);
+      dlBody = null; dlPaint(); chPaint(null);   // 不再看成员：两张卡收掉，不留上一个成员的清单
+      return Promise.resolve();
+    }
+    function dlSend(action, body) {
+      if (dlBusy) return;
+      dlBusy = true; dlPaint(); say(dlMsg, "");
+      request(CORE + "planner/deleted/" + action, "POST", body).then(function (r) {
+        dlBusy = false;
+        var failed = !r.ok ? (r.body && typeof r.body.detail === "string" ? r.body.detail : "HTTP " + r.status) : "";
+        if (r.ok && action === "restore" && o.refreshTree) o.refreshTree();   // 恢复的东西（和连带恢复的父级）回到页面自己的数据里
+        return loadDeletedAndChanges().then(function () { if (failed) say(dlMsg, failed, true); });
+      });
+    }
+
     // ── 密码（自己改；密码不存任何地方，每次尝试后清空） ──
     var pw = el("section", "hp-card hs-card"); pw.dataset.card = "password"; pw.hidden = true;
     pw.appendChild(el("h3", "", "密码"));
@@ -541,7 +659,7 @@
           // 管理员在看成员时令牌接口按管理员自己的会话答：只藏「Agent 令牌」、不请求它；me 读不到或没有 viewing：照常
           pfViewing = !!(r.ok && r.body && r.body.viewing);
           if (!pfViewing) loadTokens();
-          loadFolders();
+          loadFolders(); loadDeletedAndChanges();
           pw.hidden = !(r.ok && hasOwnAccount(r.body));
           loadAccount(); loadRules(); loadDevices();
         });
