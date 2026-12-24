@@ -120,11 +120,12 @@ def test_every_success_has_note_and_permissions(servers):
 
 def test_permissions_shape_per_scope_and_cache(servers, monkeypatch):
     p = ok(servers, "Get_View", {}, W)["permissions"]
-    assert p == {"scope": "write", "directApply": {"enabled": True, "windowsClassify": True, "honeycombRecords": False},
-                 "canDirectApply": {"windowsClassify": True, "honeycombRecords": False}}
-    assert ok(servers, "Get_View", {})["permissions"] == {**p, "scope": "full", "canDirectApply": {"windowsClassify": False, "honeycombRecords": False}}
+    assert p == {"scope": "write", "directApply": {"enabled": True, "windowsClassify": True, "honeycombRecords": False, "honeycombCreate": True},
+                 "canDirectApply": {"windowsClassify": True, "honeycombRecords": False, "honeycombCreate": True}}
+    assert ok(servers, "Get_View", {})["permissions"] == {
+        **p, "scope": "full", "canDirectApply": {"windowsClassify": False, "honeycombRecords": False, "honeycombCreate": False}}
     assert ok(servers, "Get_View", {}, R)["permissions"]["scope"] == "read"
-    # 缓存：同租户 30 秒内只读一次设置；过了就重读
+    # 缓存：同租户 5 秒内只读一次设置；过了就重读
     Fake.requests.clear()
     tools._SETTINGS.clear()
     clock = [1000.0]
@@ -133,7 +134,10 @@ def test_permissions_shape_per_scope_and_cache(servers, monkeypatch):
         ok(servers, "Get_View", {}, W)
     settings = lambda: sum(1 for _, p, *_ in Fake.requests if p.endswith("/settings"))  # noqa: E731
     assert settings() == 1
-    clock[0] += 31
+    clock[0] += 4
+    ok(servers, "Get_View", {}, W)
+    assert settings() == 1
+    clock[0] += 2
     ok(servers, "Get_View", {}, W)
     assert settings() == 2
     # 租户分开缓存
@@ -141,8 +145,8 @@ def test_permissions_shape_per_scope_and_cache(servers, monkeypatch):
     assert settings() == 3
     # 读失败（老后端）= 全 false
     old = ok(servers, "Get_View", {}, {**W, "X-Nexus-Tenant": "u_old"})["permissions"]
-    assert old["directApply"] == {"enabled": False, "windowsClassify": False, "honeycombRecords": False}
-    assert old["canDirectApply"] == {"windowsClassify": False, "honeycombRecords": False}
+    assert old["directApply"] == {"enabled": False, "windowsClassify": False, "honeycombRecords": False, "honeycombCreate": False}
+    assert old["canDirectApply"] == {"windowsClassify": False, "honeycombRecords": False, "honeycombCreate": False}
 
 
 def test_403_on_write_clears_settings_cache(servers):
@@ -539,7 +543,7 @@ def test_direct_apply_403_mid_batch_stops_and_reports_done_items(servers):
     out = ok(servers, "CRUD_Windowsblock", {"items": [{"action": "generic", "block": "a"}, {"action": "generic", "block": "b"},
                                                        {"action": "generic", "block": "c"}], "direct_apply": True}, h)
     assert [r["ok"] for r in out["results"]] == [False]   # 第一条就 403：停止，后面的没发
-    assert out["results"][0]["status"] == 403 and "总开关" in out["results"][0]["detail"] and "活动检测的权限" in out["results"][0]["detail"]
+    assert out["results"][0]["status"] == 403 and "总开关" in out["results"][0]["detail"] and "AI 权限" in out["results"][0]["detail"] and "活动检测的权限" not in out["results"][0]["detail"]
     assert len(posts()) == 1 and "被拒" in out["note"] and "总开关" in out["note"] and len(out["note"]) <= 100
     # 中途才 403：前面做完的保留
     Fake.requests.clear(); Fake.bodies.clear(); Fake.scopes.clear()
@@ -650,9 +654,7 @@ def test_windowsblock_actions_and_split_conversion(servers):
     assert {p for p, _ in posts()} == {"/api/core/activity/proposals/block-actions"}
 
 
-def test_honeycomb_create_never_direct_and_duplicate_name_note(servers):
-    e = err(servers, "CRUD_Honeycomb", {"op": "create", "kind": "task", "name": "新任务", "to": "xx-g", "direct_apply": True}, W)
-    assert e["status"] == 400 and "direct_apply" in e["detail"] and e["example"] and not Fake.bodies
+def test_honeycomb_create_and_duplicate_name_note(servers):
     r = ok(servers, "CRUD_Honeycomb", {"op": "create", "kind": "task", "name": "新任务", "to": "xx-g", "reason": "拆出来"}, W)
     assert r["result"]["ok"] is True and r["result"]["status"] == "pending" and "批准" in r["note"] and "同名" not in r["note"]
     assert posts()[0] == ("/api/core/activity/proposals/tasks", {"projectId": "p_3c", "name": "新任务", "reason": "拆出来"})
@@ -690,11 +692,11 @@ def test_honeycomb_rename_move_delete_retime(servers):
 
 def test_honeycomb_direct_apply_for_changes_and_retime(servers):
     r = ok(servers, "CRUD_Honeycomb", {"op": "rename", "target": "xx-g-xtsc", "name": "x", "direct_apply": True}, W)
-    assert r["result"]["applied"] is True and r["result"]["directLogId"] and "撤回" in r["note"]
+    assert r["result"]["applied"] is True and r["result"]["directLogId"] and r["note"] == "已直接施加；要改回去请人在蜂巢里改。"
     r = ok(servers, "CRUD_Honeycomb", {"op": "retime", "eventId": "e", "to": "xx-g", "direct_apply": True}, W)
     assert r["result"]["applied"] is True
     assert all(b["directApply"] is True for _, b in posts())
-    e = err(servers, "CRUD_Honeycomb", {"op": "delete", "target": "xx-g", "direct_apply": True})   # 没范围头
+    e = err(servers, "CRUD_Honeycomb", {"op": "complete", "target": "xx-g-xtsc", "direct_apply": True})   # 没范围头
     assert e["status"] == 403 and "write 范围" in e["detail"]
 
 
@@ -1180,3 +1182,74 @@ def test_today_todo_alias_counts_generic_blocks_too(servers):
 def test_blocks_match_history_reports_truncated(servers):
     assert ok(servers, "Get_Blocks_Match_History", {"app": "chrome"}, R)["truncated"] is False
     assert ok(servers, "Get_Blocks_Match_History", {"app": "many"}, R)["truncated"] is True
+
+
+def test_honeycomb_direct_create_shape_and_note(servers):
+    r = ok(servers, "CRUD_Honeycomb", {"op": "create", "kind": "task", "name": "新任务", "to": "xx-g", "direct_apply": True}, W)
+    assert r["result"] == {"ok": True, "applied": True, "directLogId": r["result"]["directLogId"], "proposalId": r["result"]["proposalId"],
+                           "status": "accepted", "id": "t_new1"}
+    assert r["result"]["directLogId"].startswith("dl_") and r["result"]["proposalId"].startswith("np_")
+    assert r["note"] == "已直接新建；不要的话请人在蜂巢里删。"
+    r = ok(servers, "CRUD_Honeycomb", {"op": "create", "kind": "project", "name": "新项目", "to": "xx", "direct_apply": True}, W)
+    assert r["result"]["id"] == "p_new1" and r["result"]["status"] == "accepted"
+    assert posts() == [("/api/core/activity/proposals/tasks", {"projectId": "p_3c", "name": "新任务", "directApply": True}),
+                       ("/api/core/activity/proposals/projects", {"zoneId": "z_7f", "name": "新项目", "directApply": True})]
+    r = ok(servers, "CRUD_Honeycomb", {"op": "create", "kind": "task", "name": "写提示词", "to": "p_3c", "direct_apply": True}, W)   # 同名：提示在前，note 仍是新建那句
+    assert r["note"].startswith("已有同名任务") and "已直接新建" in r["note"] and len(r["note"]) <= 100
+
+
+def test_honeycomb_schedule_complete_reopen(servers):
+    ok(servers, "CRUD_Honeycomb", {"op": "schedule", "target": "xx-g-xtsc", "start": "2026-12-25", "end": "2026-12-28", "reason": "排一下"}, W)
+    ok(servers, "CRUD_Honeycomb", {"op": "schedule", "target": "xx-g", "start": "2026-12-25", "end": "2026-12-28", "direct_apply": True}, W)
+    ok(servers, "CRUD_Honeycomb", {"op": "schedule", "target": "xx-g-xtsc"}, W)
+    r = ok(servers, "CRUD_Honeycomb", {"op": "complete", "target": "xx-g-xtsc", "confidencePercent": 80}, W)
+    assert r["result"] == {"ok": True, "proposalId": r["result"]["proposalId"], "status": "pending"} and "批准" in r["note"]
+    r = ok(servers, "CRUD_Honeycomb", {"op": "reopen", "target": "xx-g-xtsc", "direct_apply": True}, W)
+    assert r["result"]["applied"] is True and r["note"] == "已直接施加；要改回去请人在蜂巢里改。"
+    plan = {"start": "2026-12-25", "end": "2026-12-28"}
+    assert [b for _, b in posts()] == [
+        {"target": "task", "targetId": "t_a1", "op": "schedule", "plan": plan, "reason": "排一下"},
+        {"target": "project", "targetId": "p_3c", "op": "schedule", "plan": plan, "directApply": True},
+        {"target": "task", "targetId": "t_a1", "op": "schedule", "plan": None},
+        {"target": "task", "targetId": "t_a1", "op": "complete", "confidencePercent": 80},
+        {"target": "task", "targetId": "t_a1", "op": "reopen", "directApply": True}]
+    assert {p for p, _ in posts()} == {"/api/core/activity/proposals/changes"}
+
+
+def test_honeycomb_new_400s_make_no_downstream_call(servers):
+    for args, word in [({"op": "schedule", "target": "xx-g-xtsc", "start": "2026-12-25"}, "start"),
+                       ({"op": "schedule", "target": "xx-g-xtsc", "end": "2026-12-25"}, "start"),
+                       ({"op": "schedule", "target": "xx-g-xtsc", "start": "12/25", "end": "2026-12-28"}, "YYYY-MM-DD"),
+                       ({"op": "complete", "target": "xx-g"}, "任务"), ({"op": "reopen", "target": "xx-g", "direct_apply": True}, "任务"),
+                       ({"op": "delete", "target": "xx-g", "direct_apply": True}, "delete 不收 direct_apply：删除永远要人批准")]:
+        e = err(servers, "CRUD_Honeycomb", args, W)
+        assert e["status"] == 400 and word in e["detail"], args
+    assert e["detail"] == "delete 不收 direct_apply：删除永远要人批准"
+    assert not Fake.bodies
+
+
+def test_honeycomb_direct_403_reasons_point_to_ai_permissions(servers):
+    h = {**W, "X-Nexus-Tenant": "u_noswitch"}
+    for args, switch in [({"op": "create", "kind": "task", "name": "新", "to": "xx-g"}, "可以直接新建项目和任务"),
+                         ({"op": "schedule", "target": "xx-g-xtsc", "start": "2026-12-25", "end": "2026-12-26"}, "可以直接改我的项目和任务"),
+                         ({"op": "complete", "target": "xx-g-xtsc"}, "可以直接改我的项目和任务")]:
+        e = err(servers, "CRUD_Honeycomb", {**args, "direct_apply": True}, h)
+        assert e["status"] == 403 and switch in e["detail"], args
+    for why, text in tools.DIRECT_WHY.items():
+        assert why == "needWriteScope" or ("AI 权限" in text and "活动检测的权限" not in text), why
+    assert set(tools.DIRECT_WHY) == {"agentDirectOff", "windowsClassifyOff", "honeycombRecordsOff", "honeycombCreateOff", "needWriteScope"}
+    assert "允许 agent 直接施加" in tools.DIRECT_WHY["agentDirectOff"] and "可以直接施加窗口分类" in tools.DIRECT_WHY["windowsClassifyOff"]
+
+
+def test_summary_of_new_change_ops_and_direct_create(servers):
+    s = lambda kind, x: tools._summary(kind, x, None)  # noqa: E731
+    assert s("change", {"op": "schedule", "targetName": "X", "plan": {"start": "2026-12-25", "end": "2026-12-28"}}) == "排期 X → 12-25 至 12-28"
+    assert s("change", {"op": "schedule", "targetName": "X", "plan": None}) == "清空排期 X"
+    assert s("change", {"op": "complete", "targetName": "X"}) == "标为完成 X"
+    assert s("change", {"op": "reopen", "targetId": "t_1"}) == "改回未完成 t_1"
+    assert s("change", {"op": "rename", "targetName": "X", "name": "Y"}) == "rename X → Y"
+    assert s("direct", {"kind": "project", "payload": {"name": "新项目"}}) == "直接新建项目：新项目"
+    assert s("direct", {"kind": "task", "payload": {"name": "新任务"}}) == "直接新建任务：新任务"
+    assert s("direct", {"kind": "windowRule", "payload": {}}) == "直接施加：windowRule"
+    rows = {i["id"]: i["summary"] for i in ok(servers, "Get_Proposals", {"kind": "direct", "status": "all"})["items"]}
+    assert rows["dl_3"] == "直接新建任务：新任务" and rows["dl_4"] == "直接新建项目：新项目"
