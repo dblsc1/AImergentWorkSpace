@@ -6,12 +6,15 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from pathlib import Path
 from typing import Any
 
 from test_hive_human_page import _day, _open
 from test_hive_stage import base, browser, open_stage  # noqa: F401
 
+SHOTS = os.environ.get("AI_SCHEDULE_SHOTS", "")
 EXISTING = [{"id": "aaaaaaaaaaaaaaaa", "scope": "read", "name": "旧笔记本", "createdAt": "2026-12-01T08:00:00Z", "expiresAt": "2027-03-01T08:00:00Z"}]
 ACCOUNT = {"version": 3, "tiers": True, "highConfidenceThresholdPercent": 90,
            "agentDirect": {"enabled": True, "windowsClassify": False, "honeycombRecords": False}}
@@ -203,10 +206,10 @@ def test_permission_switches_read_and_write_the_right_endpoints(browser, base) -
     with open_stage(browser, base, width=1600, setup=_day) as st:
         backend = _open_settings(st)
         st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
-        labels = st.page.locator('[data-card="permissions"] .hs-opt').all_inner_texts()
-        assert labels == ["允许 agent 直接施加", "可以直接施加窗口分类", "可以直接增删改我的项目记录", "允许 AI 直接改分类规则"]
+        labels = st.page.locator('[data-card="permissions"] .hs-opt:visible').all_inner_texts()
+        assert labels == ["允许 agent 直接施加", "可以直接施加窗口分类", "可以直接改我的项目和任务", "允许 AI 直接改分类规则"]
         state = lambda: st.page.locator('[data-card="permissions"] input').evaluate_all("els => els.map(e => e.checked)")  # noqa: E731
-        assert state() == [True, False, False, False]
+        assert state() == [True, False, False, False, False]   # 第四个（旧后端）藏着
         st.page.locator('label:has-text("可以直接施加窗口分类") input').check()
         st.page.wait_for_function("() => document.querySelector('[data-key=\"agentDirect.windowsClassify\"]').checked && !document.querySelector('[data-key=\"agentDirect.windowsClassify\"]').disabled")
         put = backend.posts("core/activity/settings")
@@ -221,11 +224,33 @@ def test_permission_switches_read_and_write_the_right_endpoints(browser, base) -
         assert backend.posts("core/activity/settings")[-1][2]["agentDirect"]["enabled"] is False
 
 
+def test_fourth_switch_writes_the_whole_agent_direct_and_is_absent_on_an_old_server(browser, base) -> None:  # noqa: F811  四十二·1
+    new = {**ACCOUNT, "agentDirect": {**ACCOUNT["agentDirect"], "honeycombCreate": False}}
+    with open_stage(browser, base, width=1600, setup=_day) as st:
+        backend = _open_settings(st, account=new)
+        st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
+        assert st.page.locator('[data-card="permissions"] .hs-opt:visible').all_inner_texts() == [
+            "允许 agent 直接施加", "可以直接施加窗口分类", "可以直接改我的项目和任务", "可以直接新建项目和任务", "允许 AI 直接改分类规则"]
+        if SHOTS:
+            Path(SHOTS).mkdir(parents=True, exist_ok=True)
+            st.page.locator('[data-card="permissions"]').screenshot(path=str(Path(SHOTS) / "permissions-four-switches.png"))
+        st.page.locator('label:has-text("可以直接新建项目和任务") input').check()
+        st.page.wait_for_function("() => document.querySelector('[data-key=\"agentDirect.honeycombCreate\"]').checked && !document.querySelector('[data-key=\"agentDirect.honeycombCreate\"]').disabled")
+        assert backend.posts("core/activity/settings") == [("PUT", "core/activity/settings", {"tiers": True, "highConfidenceThresholdPercent": 90,
+            "agentDirect": {"enabled": True, "windowsClassify": False, "honeycombRecords": False, "honeycombCreate": True}}, '"3"')]
+    with open_stage(browser, base, width=1600, setup=_day) as st:   # 旧后端：回答里没有这个键
+        _open_settings(st)
+        st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
+        assert st.page.locator('[data-key="agentDirect.honeycombCreate"]').count() == 1
+        assert st.page.locator('[data-key="agentDirect.honeycombCreate"]').is_hidden()
+        assert "可以直接新建项目和任务" not in st.page.locator('[data-card="permissions"]').inner_text()
+
+
 def test_a_refused_permission_snaps_back_and_shows_the_servers_reason(browser, base) -> None:  # noqa: F811  三十八·3
     with open_stage(browser, base, width=1600, setup=_day) as st:
         _open_settings(st, put_status=409)
         st.page.wait_for_selector('[data-card="permissions"]:not([hidden])')
-        st.page.locator('label:has-text("可以直接增删改我的项目记录") input').click()
+        st.page.locator('label:has-text("可以直接改我的项目和任务") input').click()
         st.page.wait_for_selector('[data-card="permissions"] .hs-msg:not([hidden])')
         assert st.page.locator('[data-card="permissions"] .hs-msg').inner_text() == "没打开：高置信度之外的原因"
         assert st.page.locator('[data-key="agentDirect.honeycombRecords"]').is_checked() is False

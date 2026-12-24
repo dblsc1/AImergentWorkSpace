@@ -71,10 +71,19 @@
         slot: { op: "create", kind: "task", name: t.name, tProject: t.projectProposalId ? null : t.projectId, tZone: lookup(tree, t.projectId).zoneId },
         items: [{ path: "proposals/" + encodeURIComponent(t.id), newItem: true }] });
     });
+    // 「四十二」2：排期 / 标完成 / 改回未完成的去向字（不带箭头）；日期写 MM-DD，同一天只写一个
+    var SCHEDULE_OPS = ["schedule", "complete", "reopen"], DONE_WORD = { complete: "标为完成", reopen: "改回未完成" };
+    function md(v) { return typeof v === "string" ? v.slice(5) : "？"; }
+    function changeWord(c) {
+      if (c.op !== "schedule") return DONE_WORD[c.op] || "";
+      if (!c.plan) return "清空排期";
+      return "排到 " + (c.plan.start === c.plan.end ? md(c.plan.start) : md(c.plan.start) + " 至 " + md(c.plan.end));
+    }
     function changeMeta(c, from, isTask, tree) {
     var m = { op: c.op === "move" ? "change" : c.op, kind: isTask ? "task" : "project", name: from, why: c.reason || "" };
     if (isTask) m.projectName = lookup(tree, c.projectId).projectName;
     if (c.op === "rename") m.newName = c.name;
+    if (SCHEDULE_OPS.indexOf(c.op) >= 0) m.word = changeWord(c);
     if (c.op === "move") { m.toName = c.toName == null ? "（已不存在）" : c.toName; m.toKind = isTask ? "project" : "zone"; }
     return m;
   }
@@ -89,11 +98,11 @@
   }
   // changes: 改名 / 移动 / 删除现有项目或任务；target=project → 目标格就是 targetId，task → 目标在 projectId 那个项目里
     (P.changes || []).forEach(function (c) {
-      if (c.op !== "rename" && c.op !== "move" && c.op !== "delete") return;   // 新服务端的未知操作：不画，也不能抛
+      if (c.op !== "rename" && c.op !== "move" && c.op !== "delete" && SCHEDULE_OPS.indexOf(c.op) < 0) return;   // 新服务端的未知操作：不画，也不能抛
       var from = c.targetName == null ? "（已不存在）" : c.targetName, isTask = c.target === "task";
       cards.push({ key: c.id, verb: c.op === "move" ? "cmove" : c.op, tone: c.op === "delete" ? "del" : null, reason: c.reason || "", n: 1, min: 0, tasks: [],
         name: from, items: one(c),
-        to: c.op === "rename" ? "↓ 改名为 " + (c.name == null ? "？" : c.name) : c.op === "move" ? "↓ 移到 " + (c.toName == null ? "（已不存在）" : c.toName) : "↓ 删除",
+        to: c.op === "rename" ? "↓ 改名为 " + (c.name == null ? "？" : c.name) : c.op === "move" ? "↓ 移到 " + (c.toName == null ? "（已不存在）" : c.toName) : c.op === "delete" ? "↓ 删除" : "↓ " + changeWord(c),
         projectId: isTask ? c.projectId : c.targetId, taskId: isTask ? c.targetId : null, hlProject: !isTask,
         destProjectId: c.op === "move" && isTask ? c.toId : null, conf: conf(c), meta: changeMeta(c, from, isTask, tree), slot: changeSlot(c, isTask, tree) });
     });
