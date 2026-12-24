@@ -1048,6 +1048,8 @@ def _need(a: dict, *keys: str) -> None:
 
 def crud_honeycomb(a, c):
     op, direct = a["op"], bool(a.get("direct_apply"))
+    if op == "delete" and direct:   # v2.5：先于任何下游请求
+        raise _bad("delete 不收 direct_apply：删除永远要人批准")
     note = "已提议，等人在蜂巢旁决策栏批准；用 Get_Proposals 看结果。"
     tree = _tree(c.tenant)
     dup = None   # (种类, 重名的名字, 同级已占用的名字集合)
@@ -1072,8 +1074,6 @@ def crud_honeycomb(a, c):
                    _with({"eventId": a["eventId"], "op": "reassign", key: n["id"]}, a), c, direct)
     else:
         _need(a, "target")
-        if op == "delete" and direct:
-            raise _bad("delete 不收 direct_apply：删除永远要人批准")
         if op == "schedule" and (a.get("start") is None) != (a.get("end") is None):
             raise _bad("schedule 的 start、end 要同时给，或都不给（清空排期）")
         t = tree.resolve(a["target"], ("project", "task"), "target ")
