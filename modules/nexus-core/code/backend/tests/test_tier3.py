@@ -403,7 +403,7 @@ def test_ignore_direct_apply_and_undo(client):
 def test_direct_apply_without_scope_header_is_need_write_scope(client, tid):
     direct(client)
     eid = _session(client, _world(client)["bucket"])
-    cases = (("changes", {"target": "task", "targetId": tid, "op": "delete"}), ("ignores", {"app": "a"}),
+    cases = (("changes", {"target": "task", "targetId": tid, "op": "rename", "name": "直改"}), ("ignores", {"app": "a"}),
              ("window-rules", {"op": "add", "rule": {"app": "a", "block": "b"}}), ("block-rules", {"op": "add", "blockKey": "k", "taskId": tid}),
              ("block-actions", {"action": "assign", "date": D, "blockKey": K, "taskId": tid}),
              ("sessions", {"eventId": eid, "op": "reassign", "taskId": tid}))

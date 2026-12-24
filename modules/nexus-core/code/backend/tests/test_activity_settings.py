@@ -10,7 +10,7 @@ from _tier_common import BEARER, BR, RULES, SET, db
 DEFAULT = {"version": 0, "tiers": False, "tiersSince": None, "highConfidenceThresholdPercent": 80,
            "liveAskMinutes": 5, "liveAskEnabled": True, "browserDomains": [], "onboardingDoneAt": None,
            "pet": {"packsByTool": {"claude-code": "claude", "codex": "gpt", "gemini-cli": "gemini", "*": "deepseek"}},
-           "agentDirect": {"enabled": False, "windowsClassify": False, "honeycombRecords": False}}
+           "agentDirect": {"enabled": False, "windowsClassify": False, "honeycombRecords": False, "honeycombCreate": False}}
 
 
 def _put(client, body, version, headers=None):

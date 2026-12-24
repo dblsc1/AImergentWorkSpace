@@ -17,6 +17,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
+from ...scope import caller
 from . import repo
 from .errors import InvalidInputError
 
@@ -76,6 +77,12 @@ def summarize_changes(changes: dict | None) -> dict:
     return summary
 
 
+def _port() -> str | None:
+    """v2.74：这条是从哪个端口做的（取自 ``X-Nexus-Port``）；没有请求上下文（后台任务、迁移、直接调用）或没有端口头 = ``None``。"""
+    c = caller()
+    return "admin" if c.admin_port else "employee" if c.employee_port else None
+
+
 def _now_iso() -> str:
     """服务端盖章的 UTC 时刻（同 events 的 `recordedAt` 纪律：客户端说了不算）。"""
     return datetime.now(timezone.utc).isoformat()
@@ -119,6 +126,7 @@ def record(
         "changes": summarize_changes(changes),
         "reason": reason,
         "before": summarize_changes(before),  # v2.69；以前的记录没有这个字段，读出来是 {}（schemas.AuditEntryOut）
+        "port": _port(),  # v2.74；以前的记录没有这个字段，读出来是 None
     }
     repo.append_audit(entry)
     return entry

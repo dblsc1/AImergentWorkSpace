@@ -45,8 +45,10 @@ def test_403_reasons(client, tid, blk):
     direct(client, True, True, False)
     assert act(client, headers={}, **body).json()["reason"] == "needWriteScope"  # 人
     assert act(client, headers={"X-Nexus-Scope": "read"}, **body).status_code == 403
-    r = client.post(f"{P}/changes", headers=WRITE, json={"target": "task", "targetId": tid, "op": "delete", "directApply": True})
+    r = client.post(f"{P}/changes", headers=WRITE, json={"target": "task", "targetId": tid, "op": "rename", "name": "直改", "directApply": True})
     assert r.status_code == 403 and r.json()["reason"] == "honeycombRecordsOff"
+    r = client.post(f"{P}/changes", headers=WRITE, json={"target": "task", "targetId": tid, "op": "delete", "directApply": True})  # v2.74：删除不能直接施加，不看开关
+    assert r.status_code == 400
     assert one(client, D, K)["status"] == "pending" and db().activity_direct_log.count_documents({}) == 0
     for url, b in (("window-rules", {"op": "add", "rule": {"app": "a", "block": "b"}}), ("block-rules", {"op": "add", "blockKey": "k", "taskId": tid})):
         assert client.post(f"{P}/{url}", headers={}, json={**b, "directApply": True}).json()["reason"] == "needWriteScope"

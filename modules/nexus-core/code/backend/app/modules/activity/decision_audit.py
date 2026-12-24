@@ -16,15 +16,27 @@ _WINDOW_NAME_FALLBACK = "这些窗口"
 log = logging.getLogger("uvicorn.error")
 
 
-def _record(request, op: str, object_type: str, object_id: str, kind: str, name_of, before_status: str) -> None:
-    """决定已经办成了才到这里：这一条记不上（取名、认来源、写库出错）只留日志，不许把办成的决定变成 500。
-    来源认不出按 ``unverified`` 记——批准 / 不要本来不看这个凭据头，不能因为要留痕多出一道 403。"""
+def _source(request) -> str:
+    """来源认不出按 ``unverified`` 记——批准 / 不要 / 改设置本来不看这个凭据头，不能因为要留痕多出一道 403。"""
     try:
-        try:
-            source = guard.resolve_source(request.headers)
-        except Exception:  # noqa: BLE001
-            source = guard.SOURCE_UNVERIFIED
-        audit.record(actor="human", source=source, op=op, object_type=object_type, object_id=object_id,
+        return guard.resolve_source(request.headers)
+    except Exception:  # noqa: BLE001
+        return guard.SOURCE_UNVERIFIED
+
+
+def record_settings_change(request, changes: dict, before: dict) -> None:
+    """v2.74「五」：``PUT activity/settings`` 改了 ``agentDirect`` 的键。设置已经写进去了：这一条记不上只留日志，不许把办成的 PUT 变成 500。"""
+    try:
+        audit.record(actor="human", source=_source(request), op=audit.OP_UPDATE, object_type="settings", object_id="agentDirect",
+                     high_risk=False, outcome=audit.OUTCOME_APPLIED, changes=changes, before=before)
+    except Exception:  # noqa: BLE001
+        log.exception("设置改动的审计没记上：agentDirect")
+
+
+def _record(request, op: str, object_type: str, object_id: str, kind: str, name_of, before_status: str) -> None:
+    """决定已经办成了才到这里：这一条记不上（取名、认来源、写库出错）只留日志，不许把办成的决定变成 500。"""
+    try:
+        audit.record(actor="human", source=_source(request), op=op, object_type=object_type, object_id=object_id,
                      high_risk=False, outcome=audit.OUTCOME_APPLIED,
                      changes={"kind": kind, "name": name_of()}, before={"status": before_status})
     except Exception:  # noqa: BLE001

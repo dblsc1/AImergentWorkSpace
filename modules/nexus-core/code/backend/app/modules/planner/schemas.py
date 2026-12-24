@@ -167,6 +167,7 @@ class AuditEntryOut(_Out):
     outcome: str
     changes: dict[str, Any] = Field(default_factory=dict)
     before: dict[str, Any] = Field(default_factory=dict)  # v2.69：以前的记录没有，读出来是 {}
+    port: str | None = None  # v2.74：admin / employee / null；以前的记录没有
     reason: str | None = None
 
 

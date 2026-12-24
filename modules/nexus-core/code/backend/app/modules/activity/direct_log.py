@@ -23,7 +23,7 @@ from .proposals import ConflictError
 
 _COLL, RETAIN_DAYS = "activity_direct_log", 90
 _ready = False
-_NEEDS = {"windowRule": "windowsClassify", "blockRule": "windowsClassify", "blockAction": "windowsClassify", "change": "honeycombRecords", "sessionChange": "honeycombRecords", "ignore": "windowsClassify"}
+_NEEDS = {"windowRule": "windowsClassify", "blockRule": "windowsClassify", "blockAction": "windowsClassify", "change": "honeycombRecords", "sessionChange": "honeycombRecords", "project": "honeycombCreate", "task": "honeycombCreate", "ignore": "windowsClassify"}
 
 
 def _col():
