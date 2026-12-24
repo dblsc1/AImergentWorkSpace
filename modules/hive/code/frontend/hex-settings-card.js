@@ -123,7 +123,7 @@
   var CHANGE_TYPES = ["zones", "projects", "tasks", "proposals", "reports", "settings"];
   var SWITCH_WORD = { enabled: "允许 agent 直接施加", windowsClassify: "可以直接施加窗口分类", honeycombRecords: "可以直接改我的项目和任务", honeycombCreate: "可以直接新建项目和任务" };
   var CHANGE_LIMIT = 100;
-  function whoWord(e) { return e.actor === "ai" ? "AI" : e.port === "admin" ? "管理员" : "人"; }
+  function whoWord(e) { return e.via === "ai-direct" || e.actor === "ai" ? "AI" : e.port === "admin" ? "管理员" : "人"; }   // via：AI 直接施加带出来的写入（v2.74「七」），actor 仍是 human
   var KIND_WORD = { zones: "分区", projects: "项目", tasks: "任务" };   // 提案 / 报告没有种类字
   /** GET planner/audit 的回答（新的在前）→ 要显示的行：[{time, who, what, object, values: [字]}]。nameOf(类型, id) → 名字或 null。
    *  object = 种类字 + 对象的名字（before.name，批准 / 不要取 changes.name，再查已知名字，再写 id）；改名行不重复名字，只留种类字。 */

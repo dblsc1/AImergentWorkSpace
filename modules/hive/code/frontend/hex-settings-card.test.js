@@ -130,6 +130,10 @@ assert.deepStrictEqual(sw, [
   ["管理员", "可以直接新建项目和任务", "AI 权限", "关 → 开"],
   ["人", "允许 agent 直接施加、可以直接施加窗口分类", "AI 权限", "允许 agent 直接施加：关 → 开", "可以直接施加窗口分类：开 → 关"],
   ["管理员", "删除", "任务 x"]]);
+// 「四十二」3：AI 直接施加带出来的改名（via: ai-direct，actor 仍是 human）写「AI」，在管理端口上也一样
+assert.deepStrictEqual(S.changeRows([
+  { at: "2026-12-23T06:32:00Z", op: "update", objectType: "tasks", objectId: "t1", actor: "human", via: "ai-direct", port: "employee", outcome: "applied", changes: { name: "新" }, before: { name: "旧" } },
+  { at: "2026-12-23T06:32:00Z", op: "update", objectType: "tasks", objectId: "t1", actor: "human", via: null, port: "employee", outcome: "applied", changes: { name: "新" }, before: { name: "旧" } }], nameOf).map((r) => r.who), ["AI", "人"]);
 assert.deepStrictEqual(S.changeRows(null, nameOf), []);
 assert.deepStrictEqual(S.changeRows([null, undefined], nameOf), []);   // 清单里混进空项不炸
 console.log("hex-settings-card.test.js ok");
