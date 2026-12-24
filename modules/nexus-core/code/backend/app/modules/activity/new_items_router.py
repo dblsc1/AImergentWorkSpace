@@ -64,12 +64,12 @@ class TaskIn(BaseModel):
     directApply: StrictBool = False
 
 
-@router.post("/projects", dependencies=[Depends(_no_device_token_unless_write)])
+@router.post("/projects", dependencies=[Depends(_no_device_token)])
 def propose_project(body: ProjectIn, request: Request) -> dict:
     return new_items.propose_project(body.zoneId, body.name, body.reason, body.confidencePercent, body.directApply, request)
 
 
-@router.post("/tasks", dependencies=[Depends(_no_device_token_unless_write)])
+@router.post("/tasks", dependencies=[Depends(_no_device_token)])
 def propose_task(body: TaskIn, request: Request) -> dict:
     return new_items.propose_task(body.projectId, body.projectProposalId, body.name, body.reason, body.confidencePercent, body.directApply, request)
 

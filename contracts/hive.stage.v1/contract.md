@@ -789,4 +789,4 @@ provides:
    - 其余不认识的 `op` 照旧不画。
 3. **「改动记录」**（补充「三十八」13、「四十一」1）：
    - `objectType` 为 `settings` 的行：对象写「AI 权限」，前后值按键写开关的字（`enabled`「允许 agent 直接施加」、`windowsClassify`「可以直接施加窗口分类」、`honeycombRecords`「可以直接改我的项目和任务」、`honeycombCreate`「可以直接新建项目和任务」），值写「开」「关」。
-   - `port` 为 `"admin"` 的行，「谁」那一格写「管理员」。
+   - 「谁」那一格：`via` 为 `"ai-direct"` 或 `actor` 为 `ai` 写「AI」；否则 `port` 为 `"admin"` 写「管理员」；其余写「人」。

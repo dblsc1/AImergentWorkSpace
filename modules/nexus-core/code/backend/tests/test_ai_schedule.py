@@ -405,3 +405,21 @@ def test_audit_record_outside_a_request_has_null_port_and_old_rows_read_back_as_
         "op": "update", "objectType": "tasks", "objectId": "t_old", "highRisk": False, "outcome": "applied", "changes": {}, "reason": None})
     items = {e["auditId"]: e for e in client.get(f"{PLANNER}/audit").json()["items"]}
     assert items["aud_old"]["port"] is None and items[entry["auditId"]]["port"] is None
+
+
+# ── 七、via ──
+
+
+def test_audit_rows_of_direct_applies_carry_via_and_later_rows_do_not(client):
+    switches(client)
+    zid = mk(client, "zones", name="via 区")["id"]
+    r = post(client, "projects", {"zoneId": zid, "name": "AI 建的", "directApply": True})
+    assert r.status_code == 200, r.text
+    pid = r.json()["result"]["createdId"]
+    assert change(client, "project", pid, "rename", direct=True, name="AI 改的").status_code == 200
+    hand = mk(client, "projects", zoneId=zid, name="人建的")["id"]  # 直接施加之后人自己的写入：不带 via
+    pending = change(client, "project", hand, "rename", name="人批的").json()["id"]
+    assert client.post(f"{P}/{pending}/approve").status_code == 200  # AI 提议、人批准：也不带 via
+    rows = {(x["objectId"], x["op"]): x for x in client.get(f"{PLANNER}/audit").json()["items"] if x["objectType"] == "projects"}
+    assert rows[(pid, "create")]["via"] == "ai-direct" and rows[(pid, "update")]["via"] == "ai-direct"
+    assert rows[(hand, "create")]["via"] is None and rows[(hand, "update")]["via"] is None
