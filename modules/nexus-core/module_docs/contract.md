@@ -5264,6 +5264,52 @@ v2.69 的 `before` 再补两处，好让「改动记录」写得出动的是哪�
 - `update`：`before` 除了 `changes` 里那些键的旧值，**总是**另带 `name`（这次写入之前的名字）。
 - `restore`（`objectType` 为 `zones` / `projects` / `tasks` 的）与 `purge`：`before` 是那个对象的名字和上一级，同 `delete`（分区 `{"name"}`，项目 `{"name", "zoneId"}`，任务 `{"name", "projectId"}`）。
 
+## v0.6：AI 自己管日程——直接新建、排期、标完成；删除一律要人批准（v2.74）
+
+仓主 2026-12-24 定：员工打开开关后，AI 按 MCP 返回的权限自己管日程，不再每次提醒员工；删除仍然要人批准。一到三、五、六是追加；**四收紧了 v2.38「五」**（`honeycombRecords` 以前也管 `change` 的 `delete`）。
+
+### 一、`agentDirect.honeycombCreate`
+
+`activity/settings` 的 `agentDirect` 多一个分开关 `honeycombCreate`（布尔，缺省 `false`，新装的账号也是 `false`）。`GET` 总带；`PUT` 的 `agentDirect` 里可以不给，不给 = 保留原值（给了别的多余键仍 `422`）。
+
+### 二、直接新建
+
+`POST /api/core/activity/proposals/projects` 与 `…/tasks` 的体追加 `directApply`（缺省 `false`）。为 `true` 时：
+
+- 闸门同 v2.38「五」，分开关看 `honeycombCreate`；不满足 `403`，`reason` 为 `agentDirectOff` / `honeycombCreateOff` / `needWriteScope`，什么都不写。
+- `tasks` 带 `projectProposalId` 的 `400`（要挂在已经有的项目下才能直接建）。其余校验同不带 `directApply` 时（上一级不存在 `400`、同级已有同名 `409`、人否掉过同一条 `409`）；待批准条数的上限不拦直接新建。
+- 立即建出来（与人批准同一条路，照旧经 `guard.run_write` 留审计），这条提议记为 `accepted`；记一条 `activity_direct_log`，`kind` 为 `project` / `task`，`payload` 为 `{name, zoneId | projectId, reason, confidencePercent}`。
+- 回 `{applied: true, directLogId, result}`，`result` 是那条提议的视图，`createdId` 是新项目 / 任务的 id。
+- 不能撤回（`POST activity/direct-log/{id}/undo` 回 `409`）：不要的话人在蜂巢里删。
+
+### 三、排期、标完成
+
+`POST /api/core/activity/proposals/changes` 的 `op` 多三种：
+
+| `op` | 对象 | 体里另给 | 批准 / 直接施加 = |
+| --- | --- | --- | --- |
+| `schedule` | 项目、任务 | `plan`：`{"start", "end"}`（`YYYY-MM-DD`，校验同 planner 的 `plan`）或 `null`（清空排期），必给 | `PATCH` 那个对象的 `plan` |
+| `complete` | 任务 | 无 | `PATCH` 任务 `done: true` |
+| `reopen` | 任务 | 无 | `PATCH` 任务 `done: false`（取消了的任务也回到未完成，同 v2.55） |
+
+- `400`：`complete` / `reopen` 给了项目；`plan` 与现在的排期相同；任务已经是要改成的那个状态；别的 `op` 给了 `plan`。
+- 提议 id 仍是 `nc_` + 哈希，`schedule` 把 `start`、`end` 算进去（清空 = 空串）。视图多 `plan`（`schedule` 以外为 `null`）。
+- 批准前复查：对象已不存在 `409`；`schedule` 的对象排期在提议之后被改过 `409`；`complete` / `reopen` 的任务已经是那个状态 `409`。
+- 直接施加归 `honeycombRecords`，条件、`403 reason`、日志同 v2.38「五」（`kind: "change"`，`payload` 多 `plan`）；不能撤回。
+- 改 `plan` 仍是 v1.6 的高风险写：带 AI 来源凭据的调用方照旧被 `guard` 拒掉。
+
+### 四、删除不能直接施加
+
+`POST activity/proposals/changes` 的 `op: "delete"` 带 `directApply: true` → `400`「删除永远要人批准」，不看开关，什么都不写，也不退回成提议。不带 `directApply` 的删除提议不变。
+
+### 五、开关的改动进改动记录
+
+`PUT activity/settings` 改了 `agentDirect` 里任何一个键时，往 `planner_audit` 追加一条：`op: "update"`，`objectType: "settings"`，`objectId: "agentDirect"`，`changes` = 变了的键和新值，`before` = 这些键的旧值，`actor: "human"`，`highRisk: false`，`outcome: "applied"`。没变的不记；这一条记不上不影响已经写进去的设置（同 v2.69）。单端口的部署也记。
+
+### 六、每条改动记录带上是哪一边做的
+
+`planner_audit` 每条多 `port`：`"admin"`（管理端口）/ `"employee"`（员工一边）/ `null`（没有端口头的部署，以及以前的记录）。取自网关的 `X-Nexus-Port`，同 `scope.Caller`。管理员看着员工时替他改的设置、恢复、彻底清除因此都认得出是管理员做的。
+
 ## 变更记录
 
 见 `module_docs/contract-changelog.md`（从本文件拆出，只记历史不含规范）。
