@@ -165,6 +165,23 @@ def test_change_log_filters_and_words_every_kind_with_names_for_ids(browser, bas
         _shot(st, "cards-admin-viewing")
 
 
+def test_change_log_words_the_ai_permission_switches_and_the_administrator(browser, base) -> None:  # noqa: F811  四十二·3
+    audit = [_entry(3, "update", "settings", "agentDirect", port="admin", changes={"honeycombCreate": True}, before={"honeycombCreate": False}),
+             _entry(2, "update", "settings", "agentDirect", port="employee", changes={"enabled": False, "honeycombRecords": False}, before={"enabled": True, "honeycombRecords": True}),
+             _entry(1, "delete", "projects", "p_old", port="admin", before={"name": "旧项目"}),
+             _entry(0, "delete", "projects", "p_old", before={"name": "旧项目"})]   # 老记录没有 port
+    setup, box = member_setup(audit=audit)
+    with open_stage(browser, base, width=1600, setup=setup) as st:
+        _open_member(st)
+        st.page.wait_for_selector(CHANGES_CARD + " .hs-item")
+        assert _change_rows(st) == [
+            ["12-23 14:32", "管理员", "可以直接新建项目和任务", "AI 权限", "关 → 开"],
+            ["12-23 14:32", "人", "允许 agent 直接施加、可以直接改我的项目和任务", "AI 权限", "允许 agent 直接施加：开 → 关", "可以直接改我的项目和任务：开 → 关"],
+            ["12-23 14:32", "管理员", "删除", "项目 旧项目"],
+            ["12-23 14:32", "人", "删除", "项目 旧项目"]]
+        _shot(st, "settings-by-admin")
+
+
 def test_change_log_shows_all_keys_of_one_entry_in_one_row_and_falls_back_to_the_raw_id(browser, base) -> None:  # noqa: F811  三十八·13
     audit = [_entry(2, "update", "projects", "p_math", changes={"name": "B", "zoneId": "z_nowhere"}, before={"name": "A", "zoneId": "z_a"}),
              _entry(1, "restore", "tasks", "t_unknown")]

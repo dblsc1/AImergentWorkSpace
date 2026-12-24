@@ -21,6 +21,8 @@ assert.strictEqual(B.subtitle({ op: "change", kind: "task", name: "刷题", proj
 assert.strictEqual(B.subtitle({ op: "change", kind: "task", name: "刷题", projectName: "数学", toName: "英语" }), "更改 数学 的 刷题 任务 到 英语 项目 下", "任务默认目标 = 项目");
 assert.strictEqual(B.subtitle({ op: "change", kind: "project", name: "数学", toName: "学习", toKind: "zone" }), "更改 数学 项目 到 学习 分区 下");
 assert.strictEqual(B.subtitle({ op: "change", kind: "project", name: "数学", toName: "学习" }), "更改 数学 项目 到 学习 分区 下", "项目默认目标 = 分区");
+assert.strictEqual(B.subtitle({ op: "complete", kind: "task", name: "a", word: "标为完成" }), "标为完成");
+assert.strictEqual(B.subtitle({ op: "schedule", kind: "task", name: "a" }), "");
 assert.strictEqual(B.subtitle({ op: "rename", kind: "task", name: "a", newName: "b" }), "改名为 b");
 assert.strictEqual(B.subtitle({ op: "rename", kind: "project", name: "a", newName: "b" }), "改名为 b");
 assert.strictEqual(B.subtitle({ op: "delete", kind: "task", name: "刷题", projectName: "数学" }), "删除 数学 的 刷题 任务");

@@ -86,7 +86,7 @@ consumes:
   anyio / httpx 一串依赖，Origin 与租户这两道 HTTP 层的门还得另写中间件（SDK 自带的 DNS 重绑定防护比的是 `Host`，
   契约明确不拿 `Host` 比）；用到的协议面只有四个方法，手写更小、每一步都看得见。
 - 上限：请求体 256 KiB、批量 16 条、同时处理 8 个请求（再多等 10 秒后 503）、nexus-core 单次响应 8 MiB。
-- 无状态；唯一的缓存是 `activity/settings`（给 `permissions` 用，按租户分开、至多 30 秒、写工具收到 `403` 就清）。其余每次工具调用现取，不存在跨租户缓存。
+- 无状态；唯一的缓存是 `activity/settings`（给 `permissions` 用，按租户分开、至多 5 秒、写工具收到 `403` 就清）。其余每次工具调用现取，不存在跨租户缓存。
 - v2（`mcp.tools.v2`）：
   - 写端点（`POST`）只在调用方范围是 `write` 时带 `X-Nexus-Scope: write`，读端点从不带；`direct_apply` 的判定全在 nexus-core，MCP 只把 `403 reason` 翻成一句话。
   - 所有 id 入参也收 address：`tools.Tree.resolve` 按当前 `views/tree` 解析（id 优先，再按 address 整串不分大小写匹配），对不上或有歧义 → `400` 列至多 5 个候选。
@@ -114,7 +114,7 @@ consumes:
 `cd modules/mcp/code/server && python -m pytest -q tests`（CI「mcp 测试」）。v2：`tests/test_mcp_v2.py`（假 nexus-core 与客户端在 `tests/fake_nexus.py`）覆盖
 契约 `mcp.tools.v2` 第六节全部：三种范围的 `tools/list`（写 18 / 读 12；没有范围头 20 = 18 + 自动跟踪的两个 v1 工具）、15 个工具的 `help`（不取数据）与 happy path、每次返回的 `note`（≤ 100 字）与 `permissions`
 （含缓存与 `403` 清缓存）、参数错误带 `example` 与固定 `hint`、`422` → `400`、address 解析 / 歧义 / 不存在、`X-Nexus-Scope` 只给写端点且只在 `write` 范围、
-`direct_apply` 的几种 `403`、批量写部分成功、`create` 不收 `direct_apply`、`Submit_*` 没有 `direct_apply`、`tiersOff`、23 个 v1 名字逐个迁移且不调下游、
+`direct_apply` 的几种 `403`、批量写部分成功、`delete` 不收 `direct_apply`、直接新建、`schedule` / `complete` / `reopen`、`Submit_*` 没有 `direct_apply`、`tiersOff`、23 个 v1 名字逐个迁移且不调下游、
 两个租户互不可见、只调登记的端点。传输层（协议、`Origin`、租户、体积、批量、范围头）在 `tests/test_mcp.py`。以下是 v1 时代的覆盖清单（历史）：真起服务 + 假 nexus-core，
 覆盖每个工具的形状、分页与 cursor 绑定、时间偏移 400、日期区间、租户 401/400/单人/两租户隔离、Origin、413、
 405、只调白名单 GET、下游 4xx 透传 / 5xx 与连不上 502、建议不出 `deviceId`、`tools/list` 除 `propose_` 外全部只读、

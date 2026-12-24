@@ -204,12 +204,15 @@ WRITES = [
           {"results": [{"index": 0, "ok": True, "proposalId": "na_1", "status": "pending"}], "note": "…"},
           required=["items"]),
     _tool("CRUD_Honeycomb", "项目与已记的时间",
-          "一次一条。create 新建项目（to = 分区）/ 任务（to = 项目）；rename；move（to = 新父级）；delete；retime 把已记的一段时间改挂到别的任务或项目。"
-          "默认只提议；create 永远要人批准（不收 direct_apply）。",
-          {"op": {"type": "string", "enum": ["create", "rename", "move", "delete", "retime"]},
+          "一次一条。create 新建项目（to = 分区）/ 任务（to = 项目）；rename；move（to = 新父级）；schedule 排期（start、end 都不给 = 清空）；"
+          "complete / reopen 标任务完成 / 改回未完成；delete；retime 把已记的一段时间改挂到别的任务或项目。"
+          "默认只提议；direct_apply 看 permissions；delete 永远要人批准（不收 direct_apply）。",
+          {"op": {"type": "string", "enum": ["create", "rename", "move", "schedule", "complete", "reopen", "delete", "retime"]},
            "kind": {"type": "string", "enum": ["project", "task"], "description": "create：建项目还是任务"},
            "name": {"type": "string", "minLength": 1, "maxLength": 64, "description": "create / rename：名字，1–64"},
-           "target": {"type": "string", "maxLength": 128, "description": "rename / move / delete：项目或任务的" + REF},
+           "target": {"type": "string", "maxLength": 128, "description": "rename / move / schedule / complete / reopen / delete：项目或任务的" + REF + "（complete / reopen 只能是任务）"},
+           "start": dict(_DAY, description="schedule：开始日；与 end 同给，都不给 = 清空排期"),
+           "end": dict(_DAY, description="schedule：结束日；与 start 同给"),
            "to": {"type": "string", "maxLength": 128, "description": "create / move / retime：去处的" + REF},
            "eventId": {"type": "string", "maxLength": 128, "description": "retime：Get_History(detail=segments) 里 confirmed 段的 eventId"},
            "confidencePercent": _CONF, "reason": _REASON, "direct_apply": _DIRECT},
@@ -282,7 +285,7 @@ ANSWERS = {
     "CRUD_Windows_Classify_Rules": "提议改第一级规则（窗口 → 块）",
     "CRUD_Windowsblock_Classify_Rules": "提议改第二级规则（块 → 任务）",
     "CRUD_Windowsblock": "把某天的某个块记到哪、拆开、标通用或忽略",
-    "CRUD_Honeycomb": "提议建 / 改名 / 搬 / 删项目与任务，或改已记的时间",
+    "CRUD_Honeycomb": "建 / 改名 / 搬 / 排期 / 标完成 / 删项目与任务，或改已记的时间（默认提议）",
     "Submit_Report": "交一天的总结",
     "Submit_Questions_To_Human": "向人提问",
 }

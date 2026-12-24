@@ -120,6 +120,16 @@ const many = Array.from({ length: 130 }, (_, i) => row({ op: "delete", objectTyp
 const limited = S.changeRows(many, nameOf);
 assert.strictEqual(limited.length, 100);
 assert.strictEqual(limited[0].object, "任务 n0", "新的在前：保留服务端给的顺序，取前 100");
+// 「四十二」3：开关行、管理员
+const sw = S.changeRows([
+  { at: "2026-12-23T06:32:00Z", op: "update", objectType: "settings", objectId: "agentDirect", actor: "human", port: "admin", outcome: "applied", changes: { honeycombCreate: true }, before: { honeycombCreate: false } },
+  { at: "2026-12-23T06:32:00Z", op: "update", objectType: "settings", objectId: "agentDirect", actor: "human", port: "employee", outcome: "applied", changes: { enabled: true, windowsClassify: false }, before: { enabled: false, windowsClassify: true } },
+  { at: "2026-12-23T06:32:00Z", op: "update", objectType: "settings", objectId: "agentDirect", actor: "human", outcome: "applied", changes: { other: 1 }, before: {} },
+  { at: "2026-12-23T06:32:00Z", op: "delete", objectType: "tasks", objectId: "t1", actor: "human", port: "admin", outcome: "applied", before: { name: "x" } }], nameOf).map((r) => [r.who, r.what, r.object, ...r.values]);
+assert.deepStrictEqual(sw, [
+  ["管理员", "可以直接新建项目和任务", "AI 权限", "关 → 开"],
+  ["人", "允许 agent 直接施加、可以直接施加窗口分类", "AI 权限", "允许 agent 直接施加：关 → 开", "可以直接施加窗口分类：开 → 关"],
+  ["管理员", "删除", "任务 x"]]);
 assert.deepStrictEqual(S.changeRows(null, nameOf), []);
 assert.deepStrictEqual(S.changeRows([null, undefined], nameOf), []);   // 清单里混进空项不炸
 console.log("hex-settings-card.test.js ok");

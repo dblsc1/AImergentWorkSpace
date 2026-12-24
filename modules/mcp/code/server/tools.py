@@ -1,7 +1,7 @@
 """mcp.tools.v2 的工具（contracts/mcp.tools.v2）：读 12 个、写 6 个；声明与示例在 specs.py，v1 名字的迁移在 v1_migration.py。
 
 nexus-core 的路径只在各工具里以字面量出现（没有按参数拼路径的代码路径）：读端用 ``_get``，写端用 ``_write``（POST）。
-租户由 HTTP 层给，原样设到每个下游请求上。除 ``activity/settings``（给 permissions 用，缓存至多 30 秒，按租户分开）外
+租户由 HTTP 层给，原样设到每个下游请求上。除 ``activity/settings``（给 permissions 用，缓存至多 5 秒，按租户分开）外
 不缓存任何东西。调用方范围是 write 时，写端点带 ``X-Nexus-Scope: write``；读端点一律不带。
 """
 
@@ -32,7 +32,7 @@ MAX_ITEMS = specs.MAX_ITEMS   # MCP 自己拼的数组最多这么多条
 MAX_NODES = 500               # Get_View 节点总数上限
 UNAVAILABLE = "数据服务暂时不可用"
 MAX_UPSTREAM = 8 * 1024 * 1024   # nexus-core 一次响应最多读这么多，超了当「不可用」（防内存被撑爆）
-SETTINGS_TTL = 30.0
+SETTINGS_TTL = 5.0
 _DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 # 不走环境里的 HTTP(S)_PROXY：nexus-core 永远在同一张内部网上。
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -84,9 +84,10 @@ def _post(path: str, body: dict, tenant: str | None, scope: str) -> dict:
 
 # direct_apply 被 nexus-core 拒绝时的 reason → 一句话（缺哪一条、去哪里打开）
 DIRECT_WHY = {
-    "agentDirectOff": "没有直接施加：账号的总开关「允许 AI 直接施加」没打开，请人到蜂巢页右上角的「设置」里的「活动检测的权限」里打开；或去掉 direct_apply 改为提议。",
-    "windowsClassifyOff": "没有直接施加：分开关「窗口分类」没打开，请人到蜂巢页右上角的「设置」里的「活动检测的权限」里打开；或去掉 direct_apply 改为提议。",
-    "honeycombRecordsOff": "没有直接施加：分开关「蜂巢记录」没打开，请人到蜂巢页右上角的「设置」里的「活动检测的权限」里打开；或去掉 direct_apply 改为提议。",
+    "agentDirectOff": "没有直接施加：账号的总开关「允许 agent 直接施加」没打开，请人到蜂巢页右上角的「设置」里的「AI 权限」里打开；或去掉 direct_apply 改为提议。",
+    "windowsClassifyOff": "没有直接施加：分开关「可以直接施加窗口分类」没打开，请人到蜂巢页右上角的「设置」里的「AI 权限」里打开；或去掉 direct_apply 改为提议。",
+    "honeycombRecordsOff": "没有直接施加：分开关「可以直接改我的项目和任务」没打开，请人到蜂巢页右上角的「设置」里的「AI 权限」里打开；或去掉 direct_apply 改为提议。",
+    "honeycombCreateOff": "没有直接施加：分开关「可以直接新建项目和任务」没打开，请人到蜂巢页右上角的「设置」里的「AI 权限」里打开；或去掉 direct_apply 改为提议。",
     "needWriteScope": "没有直接施加：当前调用方没有 write 范围（要用可写令牌）；或去掉 direct_apply 改为提议。",
 }
 
@@ -167,7 +168,7 @@ def permissions(tenant: str | None, scope: str) -> dict:
     ag = (_settings(tenant) or {}).get("agentDirect")
     ag = ag if isinstance(ag, dict) else {}
     on = ag.get("enabled") is True
-    flags = {"windowsClassify": ag.get("windowsClassify") is True, "honeycombRecords": ag.get("honeycombRecords") is True}
+    flags = {k: ag.get(k) is True for k in ("windowsClassify", "honeycombRecords", "honeycombCreate")}
     return {"scope": scope, "directApply": {"enabled": on, **flags},
             "canDirectApply": {k: on and v and scope == "write" for k, v in flags.items()}}
 
@@ -729,6 +730,14 @@ def get_pending_classify_windows(a, c):
             "note": _note("items 没规则收，用 CRUD_Windows_Classify_Rules 写规则；unassigned 已被收但没定去向，用 CRUD_Windowsblock 分；两种都要处理。")}
 
 
+_DONE_WORDS = {"complete": "标为完成", "reopen": "改回未完成"}
+
+
+def _md(day) -> str:
+    """YYYY-MM-DD → MM-DD（不是这个形状就原样）。"""
+    return day[5:] if isinstance(day, str) and _DATE.fullmatch(day) else str(day)
+
+
 def _summary(kind: str, x: dict, tree: Tree | None) -> str:
     """一句人话。窗口文字过 _screen。"""
     to = _addr(tree, x.get("taskId"), x.get("projectId")) or x.get("taskId") or x.get("projectId")
@@ -744,13 +753,22 @@ def _summary(kind: str, x: dict, tree: Tree | None) -> str:
     elif kind in ("project", "task"):
         s = f"新{'项目' if kind == 'project' else '任务'}：{x.get('name')}"
     elif kind == "change":
-        s = f"{x.get('op')} {x.get('targetName') or x.get('targetId')}" + (f" → {x['name']}" if x.get("name") else "")
+        who, op = x.get("targetName") or x.get("targetId"), x.get("op")
+        if op == "schedule":
+            p = x.get("plan")
+            s = f"排期 {who} → {_md(p['start'])} 至 {_md(p['end'])}" if isinstance(p, dict) else f"清空排期 {who}"
+        elif op in _DONE_WORDS:
+            s = f"{_DONE_WORDS[op]} {who}"
+        else:
+            s = f"{op} {who}" + (f" → {x['name']}" if x.get("name") else "")
     elif kind == "sessionChange":
         s = f"改挂已记的 {x.get('durationSeconds') or '?'} 秒 → {to}"
     elif kind == "question":
         s = x.get("title")
     elif kind == "report":
         s = x.get("summary")
+    elif kind == "direct" and x.get("kind") in ("project", "task"):
+        s = f"直接新建{'项目' if x['kind'] == 'project' else '任务'}：{(x.get('payload') or {}).get('name')}"
     else:
         s = f"直接施加：{x.get('kind')}"
     return _screen(s, MAX_SCREEN_TEXT)
@@ -1030,6 +1048,8 @@ def _need(a: dict, *keys: str) -> None:
 
 def crud_honeycomb(a, c):
     op, direct = a["op"], bool(a.get("direct_apply"))
+    if op == "delete" and direct:   # v2.5：先于任何下游请求
+        raise _bad("delete 不收 direct_apply：删除永远要人批准")
     note = "已提议，等人在蜂巢旁决策栏批准；用 Get_Proposals 看结果。"
     tree = _tree(c.tenant)
     dup = None   # (种类, 重名的名字, 同级已占用的名字集合)
@@ -1039,8 +1059,6 @@ def crud_honeycomb(a, c):
 
     if op == "create":
         _need(a, "kind", "name", "to")
-        if direct:
-            raise _bad("create 不收 direct_apply：新建项目 / 任务永远要人批准")
         proj = a["kind"] == "project"
         parent = tree.resolve(a["to"], ("zone",) if proj else ("project",), "to ")
         taken = siblings(parent, a["kind"])
@@ -1048,7 +1066,7 @@ def crud_honeycomb(a, c):
             dup = (a["kind"], a["name"], taken)
         body = _with({"zoneId": parent["id"]} if proj else {"projectId": parent["id"]}, a)
         body["name"] = a["name"]
-        r = _write("/api/core/activity/proposals/" + ("projects" if proj else "tasks"), body, c)
+        r = _write("/api/core/activity/proposals/" + ("projects" if proj else "tasks"), body, c, direct)
     elif op == "retime":
         _need(a, "eventId", "to")
         key, n = _target(tree, a["to"], "to ")
@@ -1056,7 +1074,11 @@ def crud_honeycomb(a, c):
                    _with({"eventId": a["eventId"], "op": "reassign", key: n["id"]}, a), c, direct)
     else:
         _need(a, "target")
+        if op == "schedule" and (a.get("start") is None) != (a.get("end") is None):
+            raise _bad("schedule 的 start、end 要同时给，或都不给（清空排期）")
         t = tree.resolve(a["target"], ("project", "task"), "target ")
+        if op in _DONE_WORDS and t["kind"] != "task":
+            raise _bad(f"{op} 只能用在任务上，target 是项目")
         body: dict = {"target": t["kind"], "targetId": t["id"], "op": op}
         if op == "rename":
             _need(a, "name")
@@ -1064,13 +1086,20 @@ def crud_honeycomb(a, c):
             taken = siblings(t["parent"], t["kind"], t["id"]) if t["parent"] else set()
             if _norm(a["name"]) in taken:
                 dup = (t["kind"], a["name"], taken)
+        elif op == "schedule":
+            body["plan"] = {"start": _day("start", a["start"]).isoformat(), "end": _day("end", a["end"]).isoformat()} if a.get("start") is not None else None
         elif op == "move":
             _need(a, "to")
             body["toId"] = tree.resolve(a["to"], ("zone",) if t["kind"] == "project" else ("project",), "to ")["id"]
         r = _write("/api/core/activity/proposals/changes", _with(body, a), c, direct)
     res = _outcome(r)
     if res.get("applied"):
-        note = "已直接施加；人可以在蜂巢旁的决策栏撤回。"
+        note = "已直接施加；要改回去请人在蜂巢里改。"
+        if op == "create":   # 直接建成：result 是那条提议的视图，createdId 才是新对象
+            v = r.get("result") or {}
+            res = {"ok": True, "applied": True, "directLogId": r.get("directLogId"), "proposalId": v.get("id"),
+                   "status": v.get("status"), "id": v.get("createdId")}
+            note = "已直接新建；不要的话请人在蜂巢里删。"
     if dup:
         kind, name, taken = dup
         word = "项目" if kind == "project" else "任务"

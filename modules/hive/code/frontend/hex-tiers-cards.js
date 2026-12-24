@@ -42,7 +42,7 @@
       case "delete": return task ? "删除 " + nm(meta.projectName) + " 的 " + nm(meta.name) + " 任务" : "删除 " + nm(meta.name) + " 项目";
       case "session": return "改挂到 " + (meta.toTaskName ? meta.toTaskName + " 任务" : nm(meta.toProjectName) + " 项目");
     }
-    return "";
+    return meta.word || "";
   }
   // 窗口规则卡的一行：windowRule 收进块；blockRule 记到任务 / 项目
   function ruleLine(r) {

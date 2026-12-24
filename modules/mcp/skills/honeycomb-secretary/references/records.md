@@ -8,7 +8,8 @@
   - `generic`：标成通用窗口，以后每天都要拆，不再问规则。
   - `ignore`：这一天的这个块不记。
 - `CRUD_Honeycomb` 的 `retime`：把已记的一段时间改挂到别的任务或项目。`{"op": "retime", "eventId": "...", "to": "kf-hpkf-mcpj", "reason": "..."}`。`eventId` 取自 `Get_History` 的 `detail: "segments"` 里 `confirmed` 段。一次一条。
-- `CRUD_Honeycomb` 的 `rename`、`move`、`delete`（`target`，`move` 另给 `to`）改任务树，不改时间。`create` 永远要人批准。
+- `CRUD_Honeycomb` 的 `rename`、`move`、`delete`（`target`，`move` 另给 `to`）改任务树，不改时间。`delete` 永远要人批准，不收 `direct_apply`。
+- `CRUD_Honeycomb` 的 `schedule`（`target` 项目或任务，`start`、`end` 为 `YYYY-MM-DD`，两个都给；都不给 = 清空排期）、`complete`、`reopen`（`target` 必须是任务）：排期与完成状态。
 
 ## 步骤
 
@@ -32,13 +33,15 @@ CRUD_Windowsblock
 
 ## 什么时候只提议
 
-- `retime`：默认提议；直接施加要 `honeycombRecords` 分开关。
+- `retime`、`rename`、`move`、`schedule`、`complete`、`reopen`：默认提议；直接施加要 `honeycombRecords` 分开关。`create` 的直接施加要 `honeycombCreate`。
+- 直接施加的改动和新建不能在决策栏撤回：`create` 不要了请人在蜂巢里删，其余要改回去请人在蜂巢里改。
 - 拿不准去向、或要动的段很长：提议，或用 `Submit_Questions_To_Human` 问人，读 report.md。
 - `permissions.canDirectApply` 里对应项为 false：只能提议。
 
 ## 坑
 
 - `split` 的段有空隙或重叠，该条失败。
+- 直接 `create` 成功返回 `proposalId`、`status: accepted` 和 `id`（新项目 / 任务的 id）。
 - `create` / `rename` 在同一父级下已有同名时，结果 `note` 会提示；提议照常提交，别重复建。
 - 删除前先 `Get_View` 看下面有没有子节点。
 - 可带 `confidencePercent`（0–100）：如实给把握；拿不准给低值或不给。

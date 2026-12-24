@@ -8,12 +8,15 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import os
+from pathlib import Path
 from typing import Any
 
 from playwright.sync_api import Route
 
 from test_hive_focus import base, browser, open_hive  # noqa: F401  (fixtures)
 
+SHOTS = os.environ.get("AI_SCHEDULE_SHOTS", "")
 PROPOSALS = {
     "projects": [{"id": "np_1", "kind": "project", "name": "写书", "reason": "最近常开文档", "zoneId": "z_a",
                   "zoneName": "学习", "createdAt": "2026-10-20T00:00:00Z",
@@ -217,6 +220,37 @@ def test_failed_item_keeps_card_with_backend_detail(browser, base) -> None:  # n
         hive.page.wait_for_selector(".hd-err")
         assert hive.page.locator(".hd-err").inner_text() == "目标已经变了"
         assert hive.page.locator('.hd-card[data-key="ch_409"]').count() == 1
+
+
+def test_schedule_complete_reopen_cards_say_where_they_go_and_approve_like_a_rename(browser, base) -> None:  # noqa: F811  四十二·2
+    def ch(i: str, op: str, **kw: Any) -> dict:
+        return {"kind": "change", "status": "pending", "reason": "", "createdAt": "x", "createdId": None, "name": None, "toId": None, "toName": None,
+                "id": i, "op": op, "target": "task", "targetId": "t_p_math", "targetName": "数学的任务", "projectId": "p_math", "plan": None, **kw}
+    props = {"projects": [], "tasks": [], "ignores": [], "changes": [
+        ch("ch_s1", "schedule", target="project", targetId="p_math", targetName="数学", projectId=None, plan={"start": "2026-12-25", "end": "2026-12-28"}, reason="下周考试"),
+        ch("ch_s2", "schedule", plan={"start": "2026-12-25", "end": "2026-12-25"}),
+        ch("ch_s3", "schedule"),
+        ch("ch_c", "complete"), ch("ch_o", "reopen"),
+        ch("ch_x", "schedule", targetName="<img src=x onerror=window.__x=1>", plan={"start": "2026-12-25", "end": "2026-12-26"})]}
+    with open_hive(browser, base) as hive:
+        _open(hive, proposals=props, items=[], titles={})
+        tos = lambda k: hive.page.locator(f'.hd-card[data-key="{k}"] .hd-to').inner_text()  # noqa: E731
+        assert [tos(k) for k in ("ch_s1", "ch_s2", "ch_s3", "ch_c", "ch_o")] == ["↓ 排到 12-25 至 12-28", "↓ 排到 12-25", "↓ 清空排期", "↓ 标为完成", "↓ 改回未完成"]
+        assert hive.page.locator('.hd-card[data-key="ch_s1"] .hd-win').inner_text() == "数学" and "undefined" not in hive.page.locator(".hd-panel, .hd-col-pend").first.inner_text()
+        assert hive.page.evaluate("() => window.__x") is None
+        if SHOTS:
+            Path(SHOTS).mkdir(parents=True, exist_ok=True)
+            hive.page.locator(".hd-col-pend").first.screenshot(path=str(Path(SHOTS) / "decision-bar-schedule-cards.png"))
+        hive.page.locator('.hd-card[data-key="ch_c"] .hd-win').click()                    # 点开 / 悬停：高亮任务，不抛
+        assert hive.page.locator(".is-pending-hl").get_attribute("data-task-id") == "t_p_math"
+        hive.page.locator('.hd-card[data-key="ch_s1"] [data-hd=approve]').click()
+        hive.page.clock.run_for(5100)
+        _until(hive.page, lambda: len(hive.writes) >= 1)
+        assert hive.writes == ["activity/proposals/ch_s1/approve"]
+        hive.page.locator('.hd-card[data-key="ch_o"] [data-hd=reject]').click()
+        hive.page.clock.run_for(5100)
+        _until(hive.page, lambda: len(hive.writes) >= 2)
+        assert hive.writes[-1] == "activity/proposals/ch_o/reject"
 
 
 def test_click_card_highlights_in_hive_and_escape_cleans(browser, base) -> None:  # noqa: F811
