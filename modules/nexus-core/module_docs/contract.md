@@ -5303,7 +5303,7 @@ v2.69 的 `before` 再补两处，好让「改动记录」写得出动的是哪�
 
 `POST activity/proposals/changes` 的 `op: "delete"` 带 `directApply: true` → `400`「删除永远要人批准」，不看开关，什么都不写，也不退回成提议。不带 `directApply` 的删除提议不变。
 
-**带范围头的调用方也不能直接删**（收紧 v2.19 的「`write`：全部」）：请求带着 `X-Nexus-Scope`（设备令牌经网关、MCP 对内直连，不论哪个范围）时，`DELETE /api/core/planner/zones|projects|tasks/{id}`、`POST /api/core/import` 里的删除一律 `403`，留一条 `denied` 的改动记录，什么都不删。不然 AI 拿着自己那枚 `write` 令牌直接调 `DELETE`，上面这条就是空的。登录的人（没有范围头）照常能删，人批准删除提议也照常。`write` 令牌直接调 `POST` / `PATCH planner/*` 新建和修改不在本版收紧之内：`agentDirect` 的开关管的是提议与直接施加这条路。
+**带范围头的调用方也不能直接删**（收紧 v2.19 的「`write`：全部」）：请求带着 `X-Nexus-Scope`（设备令牌经网关、MCP 对内直连，不论哪个范围）时，`DELETE /api/core/planner/zones|projects|tasks/{id}` 一律 `403`，留一条 `denied` 的改动记录，什么都不删；`POST /api/core/import` 带 `allowDelete: true` 的（预演也算）在任何写入之前 `403`，这一种不留记录。不然 AI 拿着自己那枚 `write` 令牌直接调 `DELETE`，上面这条就是空的。登录的人（没有范围头）照常能删，人批准删除提议也照常。`write` 令牌直接调 `POST` / `PATCH planner/*` 新建和修改不在本版收紧之内：`agentDirect` 的开关管的是提议与直接施加这条路。
 
 ### 五、开关的改动进改动记录
 

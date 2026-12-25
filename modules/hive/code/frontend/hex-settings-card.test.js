@@ -150,6 +150,13 @@ assert.deepStrictEqual(S.changeRows([
   ["AI", "排期", "任务 写报告", "12-25 → —"],
   ["AI", "标完成", "任务 写报告"],
   ["AI", "改回未完成", "任务 写报告"]]);
+// AI 直接施加的新建 / 排期 / 标完成最多 30 行；人的改动不受它挤占；changes 不是对象不炸
+const flood = [];
+for (let i = 0; i < 80; i++) flood.push(ai({ op: "create", objectId: "t" + i, changes: { name: "n" + i } }));
+flood.push({ at: "2026-12-23T06:32:00Z", op: "delete", objectType: "tasks", objectId: "tz", actor: "human", outcome: "applied", before: { name: "人删的" } });
+const floodRows = S.changeRows(flood, nameOf);
+assert.strictEqual(floodRows.length, 31); assert.strictEqual(floodRows[30].object, "任务 人删的");
+assert.deepStrictEqual(S.changeRows([ai({ op: "update", changes: "oops", before: 7 })], nameOf), []);
 assert.deepStrictEqual(S.changeRows(null, nameOf), []);
 assert.deepStrictEqual(S.changeRows([null, undefined], nameOf), []);   // 清单里混进空项不炸
 console.log("hex-settings-card.test.js ok");

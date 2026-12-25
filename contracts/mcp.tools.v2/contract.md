@@ -481,7 +481,7 @@ v1 的 23 个工具名不出现在 `tools/list`，但仍能调：**不调下游�
   | `reopen` | `target`（任务）：改回未完成 | `honeycombRecords` | `POST proposals/changes`（`op: reopen`） |
   | `delete` | 同上文 | 不能直接施加 | `POST proposals/changes`（`op: delete`） |
 
-  - `create` 现在收 `direct_apply`（上文「永远要人批准」到此为止）。直接建成时 `result` 为 `{ok: true, applied: true, directLogId, proposalId, status: "accepted", id}`，`id` 是新项目（`p_…`）或新任务（`t_…`）的 id。同一上级下已有同名的照旧 `409`（`detail` 里有那个现成对象的 id），不会建出第二个。
+  - `create` 现在收 `direct_apply`（上文「永远要人批准」到此为止）。直接建成时 `result` 为 `{ok: true, applied: true, directLogId, proposalId, status: "accepted", id}`，`id` 是新项目（`p_…`）或新任务（`t_…`）的 id。同一上级下已有同名的照旧 `409`（`detail` 里有那个现成对象的 id），不会建出第二个。一个账号一小时内直接新建的项目加任务最多 60 个，到了回 `429`，这时去掉 `direct_apply` 改提议，或过一会儿再建。
   - `delete` 带 `direct_apply: true` → `400`「delete 不收 direct_apply：删除永远要人批准」，不调下游。
   - `schedule` / `complete` / `reopen` 不带 `direct_apply` 时是提议，人在决策栏批准。`start`、`end` 只给一个 `400`。
   - 直接施加后的 `note`：`create` 写「已直接新建；不要的话请人在蜂巢里删。」，其余写「已直接施加；要改回去请人在蜂巢里改。」（不再说决策栏能撤回）。
