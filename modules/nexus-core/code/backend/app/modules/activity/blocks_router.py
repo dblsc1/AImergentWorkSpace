@@ -215,7 +215,7 @@ class _AgentDirect(BaseModel):
     enabled: StrictBool
     windowsClassify: StrictBool
     honeycombRecords: StrictBool
-    honeycombCreate: StrictBool | None = None  # v2.74：省 = 保留原值（老客户端）
+    honeycombCreate: StrictBool = None  # type: ignore[assignment]  # v2.74：省 = 保留原值（老客户端）；明写 null 不算省，422
 
 
 class _Pet(BaseModel):

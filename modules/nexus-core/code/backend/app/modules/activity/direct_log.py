@@ -74,6 +74,11 @@ def run(kind: str, payload: dict, fn, finish=None) -> dict:
     return {"applied": True, "directLogId": lid, "result": result}
 
 
+def created_within_the_hour(user: str) -> int:
+    """v2.74「二」：这个租户最近一小时直接新建了几个项目 / 任务（没建成的那条已被 ``run`` 删掉，不算）。"""
+    return _col().count_documents({"user": user, "kind": {"$in": ["project", "task"]}, "at": {"$gte": _now() - timedelta(hours=1)}})
+
+
 def _out(d: dict, human: bool = True) -> dict:
     u = d.get("undoneAt")
     payload = d["payload"]

@@ -423,3 +423,68 @@ def test_audit_rows_of_direct_applies_carry_via_and_later_rows_do_not(client):
     rows = {(x["objectId"], x["op"]): x for x in client.get(f"{PLANNER}/audit").json()["items"] if x["objectType"] == "projects"}
     assert rows[(pid, "create")]["via"] == "ai-direct" and rows[(pid, "update")]["via"] == "ai-direct"
     assert rows[(hand, "create")]["via"] is None and rows[(hand, "update")]["via"] is None
+
+
+# ── 审核后补的 ──
+
+
+def test_scoped_callers_cannot_delete_directly(client, world):
+    """v2.74「四」：write 范围本来什么都能调；AI 拿着令牌直接调 DELETE 也得被拒，人的会话（没有范围头）照常。"""
+    t, p, z = world["task"]["id"], world["project"]["id"], world["zone"]["id"]
+    for kind, oid in (("tasks", t), ("projects", p), ("zones", z)):
+        for scope in ("write", "read", "report"):
+            r = client.delete(f"{PLANNER}/{kind}/{oid}", headers={"X-Nexus-Scope": scope})
+            assert r.status_code == 403, (kind, scope, r.text)
+    assert db().tasks.count_documents({"id": t}) == 1 and db().projects.count_documents({"id": p}) == 1
+    denied = [x for x in audit_rows(outcome="denied") if x["op"] == "delete"]
+    assert {x["objectId"] for x in denied} >= {t, p, z} and audit_rows(op="delete", outcome="applied") == []
+    # import 里带删除（allowDelete）：带范围头的在任何写入之前就被拒；人照常
+    empty = {"zones": [], "projects": [], "tasks": [], "dryRun": True, "allowDelete": True}
+    for scope in ("write", "read"):
+        assert client.post("/api/core/import", json=empty, headers={"X-Nexus-Scope": scope}).status_code == 403, scope
+    assert client.post("/api/core/import", json={**empty, "allowDelete": False}, headers=WRITE).status_code == 200
+    assert client.post("/api/core/import", json=empty).status_code == 200
+    assert client.delete(f"{PLANNER}/tasks/{t}").status_code == 204  # 人自己删：照常
+
+
+def test_a_pending_delete_proposal_cannot_be_turned_into_a_direct_delete(client, world):
+    d = world["done"]["id"]
+    switches(client)
+    pending = change(client, "task", d, "delete")
+    assert pending.status_code == 200 and pending.json()["status"] == "pending"
+    r = change(client, "task", d, "delete", direct=True)
+    assert r.status_code == 400, r.text
+    assert db().tasks.count_documents({"id": d}) == 1
+    assert db().activity_new_items.find_one({"id": pending.json()["id"]})["status"] == "pending"
+
+
+def test_explicit_null_for_honeycomb_create_is_422(client):
+    v = client.get(SET).json()["version"]
+    body = {"tiers": False, "agentDirect": {"enabled": True, "windowsClassify": False, "honeycombRecords": False, "honeycombCreate": None}}
+    assert client.put(SET, json=body, headers={"If-Match": f'"{v}"'}).status_code == 422
+
+
+def test_direct_creates_are_capped_per_hour(client, world, monkeypatch):
+    from app.modules.activity import new_items
+
+    monkeypatch.setattr(new_items, "MAX_DIRECT_CREATES_PER_HOUR", 2)
+    switches(client)
+    p = world["project"]["id"]
+    for name in ("一", "二"):
+        assert post(client, "tasks", {"projectId": p, "name": name, "directApply": True}).status_code == 200
+    r = post(client, "tasks", {"projectId": p, "name": "三", "directApply": True})
+    assert r.status_code == 429, r.text
+    assert db().tasks.count_documents({"projectId": p, "name": "三"}) == 0
+    assert db().activity_new_items.count_documents({"name": "三"}) == 0  # 临时提议不留
+    assert post(client, "tasks", {"projectId": p, "name": "三"}).json()["status"] == "pending"  # 提议不受这个上限管
+
+
+def test_via_does_not_stick_after_a_direct_apply_that_failed(client, world, tokens):  # noqa: F811
+    t = world["task"]["id"]
+    switches(client)
+    r = post(client, "changes", {"target": "task", "targetId": t, "op": "schedule", "plan": PLAN, "directApply": True}, headers={**WRITE, **AI_HEAD})
+    assert r.status_code == 403, r.text  # 落地那一段里被 guard 拒了：出来以后标记必须复原
+    assert client.patch(f"{PLANNER}/tasks/{t}", json={"name": "人改的"}).status_code == 200
+    rows = audit_rows(objectId=t)
+    assert rows[-1]["op"] == "update" and rows[-1]["outcome"] == "applied" and rows[-1]["via"] is None
+    assert [x["via"] for x in rows if x["outcome"] == "denied"] == ["ai-direct"]

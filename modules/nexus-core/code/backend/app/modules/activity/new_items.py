@@ -36,6 +36,7 @@ from . import ignore, ignore_repo, proposals
 from .proposals import ConflictError
 from .reports import TooManyReportsError
 
+MAX_DIRECT_CREATES_PER_HOUR = 60  # v2.74「二」：一个租户一小时内直接新建的项目 + 任务
 MAX_PENDING = {"project": 20, "task": 100, "change": 50, "ignore": 20,
                "windowRule": 50, "blockRule": 50, "blockAction": 200, "sessionChange": 50}  # 每租户待批准的条数（后三种：契约 v2.38「五」）
 TIER_KINDS = ("windowRule", "blockRule", "blockAction")
@@ -118,6 +119,11 @@ def _clean_reason(reason: str) -> str:
 def _create_directly(user: str, kind: str, d: dict, temp: bool, payload: dict, request) -> dict:
     """v2.74「二」：跳过待批准立即建（同 ``propose_change`` 的直接施加）：走人批准的那条路（``approve`` → ``guard.run_write`` 照旧留审计）。"""
     from . import direct_log  # noqa: PLC0415 —— direct_log 反过来 import 本文件
+
+    if direct_log.created_within_the_hour(user) >= MAX_DIRECT_CREATES_PER_HOUR:  # 删除要人一个个批，跑飞的 AI 不能无限建
+        if temp:
+            _col().delete_one({"user": user, "id": d["id"], "status": "pending"})
+        raise TooManyReportsError(f"一小时内已经直接新建了 {MAX_DIRECT_CREATES_PER_HOUR} 个项目 / 任务，请过一会儿再建，或不带 directApply 改为提议")
 
     def go():
         try:

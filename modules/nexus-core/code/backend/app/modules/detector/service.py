@@ -142,6 +142,9 @@ class DetectorSettings(_Strict):
     segmentByTitleApps: Annotated[list[_Name], Field(max_length=200)] | None = None
     # v1.3 追加（只增）：「允许 AI 管理进行中的任务」，行为见 nexus-core 契约 v2.14。只在网页上有。
     autoTrack: bool = False
+    # v1.4 追加（只增）：原始记录上传（null = 跟随账号的三级分类开关）、键盘鼠标活动时间（默认关）。
+    records: StrictBool | None = None
+    inputActivity: StrictBool = False
 
     @field_validator("schemaVersion")
     @classmethod

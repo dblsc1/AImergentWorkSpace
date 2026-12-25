@@ -5270,7 +5270,7 @@ v2.69 的 `before` 再补两处，好让「改动记录」写得出动的是哪�
 
 ### 一、`agentDirect.honeycombCreate`
 
-`activity/settings` 的 `agentDirect` 多一个分开关 `honeycombCreate`（布尔，缺省 `false`，新装的账号也是 `false`）。`GET` 总带；`PUT` 的 `agentDirect` 里可以不给，不给 = 保留原值（给了别的多余键仍 `422`）。
+`activity/settings` 的 `agentDirect` 多一个分开关 `honeycombCreate`（布尔，缺省 `false`，新装的账号也是 `false`）。`GET` 总带；`PUT` 的 `agentDirect` 里可以不给，不给 = 保留原值（给了别的多余键仍 `422`），明写 `null` 也 `422`）。
 
 ### 二、直接新建
 
@@ -5281,6 +5281,7 @@ v2.69 的 `before` 再补两处，好让「改动记录」写得出动的是哪�
 - 立即建出来（与人批准同一条路，照旧经 `guard.run_write` 留审计），这条提议记为 `accepted`；记一条 `activity_direct_log`，`kind` 为 `project` / `task`，`payload` 为 `{name, zoneId | projectId, reason, confidencePercent}`。
 - 回 `{applied: true, directLogId, result}`，`result` 是那条提议的视图，`createdId` 是新项目 / 任务的 id。
 - 不能撤回（`POST activity/direct-log/{id}/undo` 回 `409`）：不要的话人在蜂巢里删。
+- 上限：一个租户一小时内直接新建的项目加任务最多 60 个，到了回 `429`（删除要人一个个批，跑飞的 AI 不能无限建）；不带 `directApply` 的提议不受这个上限管。
 
 ### 三、排期、标完成
 
@@ -5301,6 +5302,8 @@ v2.69 的 `before` 再补两处，好让「改动记录」写得出动的是哪�
 ### 四、删除不能直接施加
 
 `POST activity/proposals/changes` 的 `op: "delete"` 带 `directApply: true` → `400`「删除永远要人批准」，不看开关，什么都不写，也不退回成提议。不带 `directApply` 的删除提议不变。
+
+**带范围头的调用方也不能直接删**（收紧 v2.19 的「`write`：全部」）：请求带着 `X-Nexus-Scope`（设备令牌经网关、MCP 对内直连，不论哪个范围）时，`DELETE /api/core/planner/zones|projects|tasks/{id}`、`POST /api/core/import` 里的删除一律 `403`，留一条 `denied` 的改动记录，什么都不删。不然 AI 拿着自己那枚 `write` 令牌直接调 `DELETE`，上面这条就是空的。登录的人（没有范围头）照常能删，人批准删除提议也照常。`write` 令牌直接调 `POST` / `PATCH planner/*` 新建和修改不在本版收紧之内：`agentDirect` 的开关管的是提议与直接施加这条路。
 
 ### 五、开关的改动进改动记录
 

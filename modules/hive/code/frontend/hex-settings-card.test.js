@@ -134,6 +134,22 @@ assert.deepStrictEqual(sw, [
 assert.deepStrictEqual(S.changeRows([
   { at: "2026-12-23T06:32:00Z", op: "update", objectType: "tasks", objectId: "t1", actor: "human", via: "ai-direct", port: "employee", outcome: "applied", changes: { name: "新" }, before: { name: "旧" } },
   { at: "2026-12-23T06:32:00Z", op: "update", objectType: "tasks", objectId: "t1", actor: "human", via: null, port: "employee", outcome: "applied", changes: { name: "新" }, before: { name: "旧" } }], nameOf).map((r) => r.who), ["AI", "人"]);
+// 「四十二」3：AI 直接施加的新建、排期、标完成也列；人自己做的这几种不列
+const ai = (o) => ({ at: "2026-12-23T06:32:00Z", objectType: "tasks", objectId: "t9", actor: "human", via: "ai-direct", outcome: "applied", before: {}, ...o });
+assert.deepStrictEqual(S.changeRows([
+  ai({ op: "create", changes: { projectId: "p1", name: "<b>新任务</b>" } }),
+  ai({ op: "update", changes: { plan: { start: "2026-12-25", end: "2026-12-28" } }, before: { name: "写报告", plan: null } }),
+  ai({ op: "update", changes: { plan: null }, before: { name: "写报告", plan: { start: "2026-12-25", end: "2026-12-25" } } }),
+  ai({ op: "update", changes: { done: true }, before: { name: "写报告", done: false } }),
+  ai({ op: "update", changes: { done: false }, before: { name: "写报告", done: true } }),
+  ai({ op: "update", changes: { plannedWeight: 2 }, before: { name: "写报告" } }),
+  ai({ op: "create", via: null, changes: { name: "人建的" } }),
+  ai({ op: "update", via: null, changes: { done: true }, before: { name: "人勾的" } })], nameOf).map((r) => [r.who, r.what, r.object, ...r.values]), [
+  ["AI", "新建", "任务 <b>新任务</b>"],
+  ["AI", "排期", "任务 写报告", "— → 12-25 至 12-28"],
+  ["AI", "排期", "任务 写报告", "12-25 → —"],
+  ["AI", "标完成", "任务 写报告"],
+  ["AI", "改回未完成", "任务 写报告"]]);
 assert.deepStrictEqual(S.changeRows(null, nameOf), []);
 assert.deepStrictEqual(S.changeRows([null, undefined], nameOf), []);   // 清单里混进空项不炸
 console.log("hex-settings-card.test.js ok");

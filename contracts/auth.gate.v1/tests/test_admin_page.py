@@ -290,6 +290,15 @@ def test_reset_password_turns_the_action_row_into_an_input_and_cancel_restores_i
     assert page.fake.posts("team/accounts/password") == [{"user": "u_b", "password": "fresh-pass-1"}]
 
 
+def test_reset_password_enter_key_submits(page) -> None:
+    go_staff(page)
+    card(page, "bob").locator("button", has_text="重设密码").click()
+    page.get_by_label("新密码").fill("enter-pass-1")
+    page.get_by_label("新密码").press("Enter")
+    page.wait_for_selector("#people .person:has-text('bob') button:has-text('重设密码')")
+    assert page.fake.posts("team/accounts/password") == [{"user": "u_b", "password": "enter-pass-1"}]
+
+
 def test_reset_failure_shows_the_error_line(page) -> None:
     go_staff(page)
     page.fake.fail = (422, "weak_password")

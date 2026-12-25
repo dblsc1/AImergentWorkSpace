@@ -123,6 +123,7 @@
   var CHANGE_TYPES = ["zones", "projects", "tasks", "proposals", "reports", "settings"];
   var SWITCH_WORD = { enabled: "允许 agent 直接施加", windowsClassify: "可以直接施加窗口分类", honeycombRecords: "可以直接改我的项目和任务", honeycombCreate: "可以直接新建项目和任务" };
   var CHANGE_LIMIT = 100;
+  function planText(p) { return p && typeof p.start === "string" && typeof p.end === "string" ? (p.start === p.end ? p.start.slice(5) : p.start.slice(5) + " 至 " + p.end.slice(5)) : "—"; }
   function whoWord(e) { return e.via === "ai-direct" || e.actor === "ai" ? "AI" : e.port === "admin" ? "管理员" : "人"; }   // via：AI 直接施加带出来的写入（v2.74「七」），actor 仍是 human
   var KIND_WORD = { zones: "分区", projects: "项目", tasks: "任务" };   // 提案 / 报告没有种类字
   /** GET planner/audit 的回答（新的在前）→ 要显示的行：[{time, who, what, object, values: [字]}]。nameOf(类型, id) → 名字或 null。
@@ -138,7 +139,11 @@
         rows.push({ time: stampText(e.at), who: whoWord(e), what: sw.map(function (k) { return SWITCH_WORD[k]; }).join("、"), object: "AI 权限", values: sw.map(function (k) { return (sw.length > 1 ? SWITCH_WORD[k] + "：" : "") + (before[k] === true ? "开" : "关") + " → " + (changes[k] === true ? "开" : "关"); }) });
         return;
       }
-      if (e.op === "update") {
+      var ai = e.via === "ai-direct";   // 「四十二」3：AI 直接施加的另外也列新建、排期、标完成（人自己做的这几种照旧不列）
+      if (ai && e.op === "create") what = "新建";
+      else if (ai && e.op === "update" && "plan" in changes) { what = "排期"; values = [planText(before.plan) + " → " + planText(changes.plan)]; }
+      else if (ai && e.op === "update" && "done" in changes) what = changes.done === true ? "标完成" : "改回未完成";
+      else if (e.op === "update") {
         var keys = Object.keys(CHANGE_KEY).filter(function (k) { return k in changes; });
         if (!keys.length) return;
         var show = function (k, v) { var kind = CHANGE_KEY[k][1]; return v === undefined || v === null || v === "" ? "—" : String(kind ? nameOf(kind, v) || v : v); };
@@ -147,7 +152,7 @@
         renamed = "name" in changes;
       } else if (CHANGE_OP[e.op]) what = CHANGE_OP[e.op];
       else return;
-      var name = before.name || (e.op === "approve" || e.op === "reject" ? changes.name : "") || nameOf(e.objectType, e.objectId) || e.objectId;
+      var name = before.name || (e.op === "approve" || e.op === "reject" || e.op === "create" ? changes.name : "") || nameOf(e.objectType, e.objectId) || e.objectId;
       var kindWord = KIND_WORD[e.objectType] || "";
       rows.push({ time: stampText(e.at), who: whoWord(e), what: what, object: renamed ? kindWord : (kindWord ? kindWord + " " : "") + name, values: values });
     });

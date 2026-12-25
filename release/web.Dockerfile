@@ -15,7 +15,7 @@ COPY modules/hive/code/frontend /usr/share/nginx/html/hive
 COPY modules/ring/code/frontend /usr/share/nginx/html/ring
 # 单测与测试工具不进镜像
 RUN find /usr/share/nginx/html \( -name '*.test.js' -o -name '*.md' \) -delete \
- && rm -rf /usr/share/nginx/html/ring/tests /usr/share/nginx/html/hive/run_tests.sh \
+ && rm -rf /usr/share/nginx/html/ring/tests /usr/share/nginx/html/hive/tests /usr/share/nginx/html/hive/run_tests.sh \
  && mkdir -p /etc/nginx/templates/extra
 
 # 与 deploy/docker-compose.yml 的 web 同一组缺省值（contracts/gateway.v1）

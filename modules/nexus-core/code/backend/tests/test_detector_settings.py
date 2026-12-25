@@ -32,6 +32,7 @@ DEFAULTS = {
     "segmentByTitle": True,
     "segmentByTitleApps": None,
     "autoTrack": False,  # v1.3
+    "records": None, "inputActivity": False,  # v1.4
 }
 
 
@@ -182,3 +183,14 @@ def test_segment_by_title_v1_2(client):
     assert client.get(S, params={"deviceId": DEV}, headers=BEARER).json()["settings"] == {**DEFAULTS, **body}
     # 空名单合法（= 谁都不按标签页分）
     assert _put(client, {"schemaVersion": 1, "segmentByTitleApps": []}).json()["settings"]["segmentByTitleApps"] == []
+
+
+def test_records_and_input_activity_v1_4(client):
+    """detector.settings.v1 v1.4：页面上勾「记录键盘和鼠标活动时间」发的就是 inputActivity（zero 实测 rc7 / rc8：以前一律 422，整张卡存不进去）。"""
+    r = _put(client, {"schemaVersion": 1, "inputActivity": True, "records": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["settings"] == {**DEFAULTS, "inputActivity": True, "records": False}
+    assert client.get(S, params={"deviceId": DEV}, headers=BEARER).json()["settings"]["inputActivity"] is True
+    assert _put(client, {"schemaVersion": 1, "records": None}).json()["settings"]["records"] is None
+    for bad in ({"inputActivity": 1}, {"inputActivity": "true"}, {"inputActivity": None}, {"records": "auto"}, {"records": 0}):
+        assert _put(client, {"schemaVersion": 1, **bad}).status_code == 422, bad

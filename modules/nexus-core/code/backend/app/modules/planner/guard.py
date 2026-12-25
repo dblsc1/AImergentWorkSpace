@@ -25,6 +25,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ... import config
+from ...scope import caller
 from . import audit
 from .before import before_of
 from .errors import ActorForgeryError, HighRiskDeniedError, UnknownClientTokenError
@@ -154,6 +155,10 @@ def run_write(
     actor = resolve_actor(source, body_actor)     # 403：伪装 human
     risk = high_risk_reason(op, changes)
     denial = denial_reason(actor, source, risk)
+    if denial is None and op == audit.OP_DELETE and caller().scope is not None:
+        # v2.74「四」：删除只归登录的人。带范围头的调用方（设备令牌、MCP）手里的 write 范围本来什么都能调（v2.19），
+        # AI 拿着它的令牌直接调 DELETE（或 import 里带删除）就绕过了「删除要人批准」——在这里堵上。
+        denial = "删除只能由登录的人做：带范围的令牌（设备令牌、MCP）不能直接删，请改为提议删除（契约 v2.74「四」）"
 
     def _audit(outcome: str, object_id: str | None, reason: str | None, before: dict | None = None) -> None:
         audit.record(

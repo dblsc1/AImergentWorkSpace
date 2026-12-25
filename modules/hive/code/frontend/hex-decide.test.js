@@ -70,7 +70,7 @@ var sch = P.build({ changes: [
 assert.deepStrictEqual(sch.map(function (c) { return c.to; }), ["↓ 排到 12-25 至 12-28", "↓ 排到 12-25", "↓ 清空排期", "↓ 标为完成", "↓ 改回未完成", "↓ 排到 ？ 至 ？"]);
 assert.strictEqual(sch[0].meta.word, "排到 12-25 至 12-28"); assert.strictEqual(sch[0].meta.op, "schedule");
 assert.strictEqual(sch[3].items[0].path, "proposals/s4"); assert.strictEqual(sch[4].name, "（已不存在）");
-assert.ok(sch.every(function (c) { return c.slot && c.meta && c.conf === null || typeof c.conf === "number"; }));
+assert.ok(sch.every(function (c) { return !!c.slot && !!c.meta && (c.conf === null || typeof c.conf === "number"); }));
 
 // 撤销计时：注入时钟
 var now = 0, timers = [], sent = [], done = [];
