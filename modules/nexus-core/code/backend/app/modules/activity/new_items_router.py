@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Strict
 from ...scope import caller
 from . import decision_audit, ignore, new_items, service, tier_items
 from ..planner.errors import ForbiddenError
+from ..planner.schemas import Plan
 from .ignore_router import is_human
 from .proposals import MAX_NAME
 
@@ -49,6 +50,7 @@ class ProjectIn(BaseModel):
     name: StrictStr = Field(max_length=MAX_NAME * 4)  # 超长在 clean_name 里拒，这里只拦乱发的
     reason: StrictStr = Field("", max_length=new_items.MAX_REASON * 4)
     confidencePercent: _Conf = None
+    directApply: StrictBool = False
 
 
 class TaskIn(BaseModel):
@@ -59,16 +61,17 @@ class TaskIn(BaseModel):
     name: StrictStr = Field(max_length=MAX_NAME * 4)
     reason: StrictStr = Field("", max_length=new_items.MAX_REASON * 4)
     confidencePercent: _Conf = None
+    directApply: StrictBool = False
 
 
 @router.post("/projects", dependencies=[Depends(_no_device_token)])
-def propose_project(body: ProjectIn) -> dict:
-    return new_items.propose_project(body.zoneId, body.name, body.reason, body.confidencePercent)
+def propose_project(body: ProjectIn, request: Request) -> dict:
+    return new_items.propose_project(body.zoneId, body.name, body.reason, body.confidencePercent, body.directApply, request)
 
 
 @router.post("/tasks", dependencies=[Depends(_no_device_token)])
-def propose_task(body: TaskIn) -> dict:
-    return new_items.propose_task(body.projectId, body.projectProposalId, body.name, body.reason, body.confidencePercent)
+def propose_task(body: TaskIn, request: Request) -> dict:
+    return new_items.propose_task(body.projectId, body.projectProposalId, body.name, body.reason, body.confidencePercent, body.directApply, request)
 
 
 class ChangeIn(BaseModel):
@@ -76,9 +79,10 @@ class ChangeIn(BaseModel):
 
     target: Literal["project", "task"]
     targetId: _Id
-    op: Literal["rename", "move", "delete"]
+    op: Literal["rename", "move", "delete", "schedule", "complete", "reopen"]
     name: StrictStr | None = Field(None, max_length=MAX_NAME * 4)
     toId: _Id | None = None
+    plan: Plan | None = None  # 只有 schedule 给；null = 清空排期（所以要看 model_fields_set，不能看值）
     reason: StrictStr = Field("", max_length=new_items.MAX_REASON * 4)
     directApply: StrictBool = False
     confidencePercent: _Conf = None
@@ -98,7 +102,8 @@ _Auth = Annotated[str | None, Header()]
 
 @router.post("/changes", dependencies=[Depends(_no_device_token_unless_write)])
 def propose_change(body: ChangeIn, request: Request) -> dict:
-    return new_items.propose_change(body.target, body.targetId, body.op, body.name, body.toId, body.reason, body.directApply, request, body.confidencePercent)
+    return new_items.propose_change(body.target, body.targetId, body.op, body.name, body.toId, body.reason, body.directApply, request, body.confidencePercent,
+                                   body.plan.model_dump() if body.plan else None if "plan" in body.model_fields_set else ...)
 
 
 @router.post("/ignores", dependencies=[Depends(_no_device_token_unless_write)])

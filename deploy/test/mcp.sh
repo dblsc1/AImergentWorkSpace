@@ -98,4 +98,49 @@ check "令牌直连回答被拒" "$(post /api/core/activity/ai/suggest "{\"key\"
 check "令牌替人说「不对」被拒" "$(post /api/core/activity/choice/reject "{\"key\":\"$K\"}" -H "Authorization: Bearer $TOK" -o /dev/null -w '%{http_code}')" 403
 check "网页会话对不是 AI 认的窗口说「不对」→ 404" "$(post /api/core/activity/choice/reject "{\"key\":\"$K\"}" -b "$A" -o /dev/null -w '%{http_code}')" 404
 
+# ── AI 自己管日程（nexus-core v2.74 + mcp.tools.v2 v2.5）：carol 打开开关后，write 令牌经 MCP 直接建、排期、标完成；删除怎么都不行 ──
+SETTINGS=$("${C[@]}" -b "$A" "$BASE/api/core/activity/settings")
+SV=$(echo "$SETTINGS" | py 'print(r["version"])')
+ON=$(echo "$SETTINGS" | py 'print(json.dumps({"tiers": r["tiers"], "agentDirect": {**r["agentDirect"], "enabled": True, "honeycombRecords": True, "honeycombCreate": True}}))')
+check "carol 打开总开关、「可以直接改」「可以直接新建」" \
+  "$("${C[@]}" -b "$A" -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/json' -H "If-Match: \"$SV\"" -d "$ON" "$BASE/api/core/activity/settings")" 200
+sleep 6  # MCP 里的账号设置至多缓存 5 秒（permissions 只是告知，以 nexus-core 的判定为准；这里要看到新值）
+hc() {  # CRUD_Honeycomb 的 arguments（JSON 对象）→ 响应体
+  mcp "$TOK" tools/call "{\"name\":\"CRUD_Honeycomb\",\"arguments\":$1}"
+}
+NEW=$(hc "{\"op\":\"create\",\"kind\":\"task\",\"name\":\"mcp-ci-direct\",\"to\":\"$P\",\"direct_apply\":true}")
+check "经 MCP 直接新建任务：建成了，带新任务的 id" \
+  "$(echo "$NEW" | py 's=r["result"]["structuredContent"]["result"]; print(r["result"]["isError"], s["applied"], s["status"], s["id"][:2])')" "False True accepted t_"
+N=$(echo "$NEW" | py 'print(r["result"]["structuredContent"]["result"]["id"])')
+check "permissions 里有 honeycombCreate" \
+  "$(echo "$NEW" | py 'print(r["result"]["structuredContent"]["permissions"]["canDirectApply"]["honeycombCreate"])')" "True"
+check "树里有这个任务" \
+  "$("${C[@]}" -b "$A" "$BASE/api/core/views/tree" | py "print([t['name'] for p in r['projects'] for t in p['tasks'] if t['id']=='$N'])")" "['mcp-ci-direct']"
+check "同名再直接建一次：409，不建第二个" \
+  "$(hc "{\"op\":\"create\",\"kind\":\"task\",\"name\":\"mcp-ci-direct\",\"to\":\"$P\",\"direct_apply\":true}" \
+     | py 's=r["result"]; print(s["isError"], s["structuredContent"]["error"]["status"])')" "True 409"
+check "直接排期" \
+  "$(hc "{\"op\":\"schedule\",\"target\":\"$N\",\"start\":\"2026-12-25\",\"end\":\"2026-12-28\",\"direct_apply\":true}" \
+     | py 's=r["result"]; print(s["isError"], s["structuredContent"]["result"]["applied"])')" "False True"
+check "直接标完成" \
+  "$(hc "{\"op\":\"complete\",\"target\":\"$N\",\"direct_apply\":true}" \
+     | py 's=r["result"]; print(s["isError"], s["structuredContent"]["result"]["applied"])')" "False True"
+check "任务已排期、已完成" \
+  "$("${C[@]}" -b "$A" "$BASE/api/core/planner/tasks" | py "print([(t['plan'], t['done']) for t in r if t['id']=='$N'])")" \
+  "[({'start': '2026-12-25', 'end': '2026-12-28'}, True)]"
+check "经 MCP 直接删除：400" \
+  "$(hc "{\"op\":\"delete\",\"target\":\"$N\",\"direct_apply\":true}" \
+     | py 's=r["result"]; print(s["isError"], s["structuredContent"]["error"]["status"])')" "True 400"
+check "write 令牌绕过 MCP 直接调 DELETE：403" \
+  "$("${C[@]}" -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer $TOK" "$BASE/api/core/planner/tasks/$N")" 403
+check "write 令牌直接提交带 directApply 的删除提议：400" \
+  "$(post /api/core/activity/proposals/changes "{\"target\":\"task\",\"targetId\":\"$N\",\"op\":\"delete\",\"directApply\":true}" -H "Authorization: Bearer $TOK" -o /dev/null -w '%{http_code}')" 400
+check "任务还在" \
+  "$("${C[@]}" -b "$A" "$BASE/api/core/planner/tasks" | py "print(sum(1 for t in r if t['id']=='$N'))")" 1
+check "改动记录里这三次写入都标着 AI 直接施加，被拒的那次删除也留了一条" \
+  "$("${C[@]}" -b "$A" "$BASE/api/core/planner/audit" | py "rows=[i for i in r['items'] if i['objectId']=='$N']; print(sorted((i['op'], i['via']) for i in rows if i['outcome']=='applied'), sum(1 for i in rows if i['op']=='delete' and i['outcome']=='denied'))")" \
+  "[('create', 'ai-direct'), ('update', 'ai-direct'), ('update', 'ai-direct')] 1"
+check "carol 登录着自己删：照常（204）" \
+  "$("${C[@]}" -b "$A" -o /dev/null -w '%{http_code}' -X DELETE "$BASE/api/core/planner/tasks/$N")" 204
+
 [ "$fail" = 0 ] && echo "✅ MCP 全部通过" || { echo "❌ 有失败"; exit 1; }

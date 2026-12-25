@@ -31,10 +31,12 @@ from ..planner import audit, guard, inbox, repo as planner_repo, unclassified
 from ..planner import service as planner_service
 from ..planner.actor import with_actor
 from ..planner.errors import InvalidInputError, NotFoundError, UnprocessableError
+from ..planner.planvalidate import validate_plan
 from . import ignore, ignore_repo, proposals
 from .proposals import ConflictError
 from .reports import TooManyReportsError
 
+MAX_DIRECT_CREATES_PER_HOUR = 60  # v2.74「二」：一个租户一小时内直接新建的项目 + 任务
 MAX_PENDING = {"project": 20, "task": 100, "change": 50, "ignore": 20,
                "windowRule": 50, "blockRule": 50, "blockAction": 200, "sessionChange": 50}  # 每租户待批准的条数（后三种：契约 v2.38「五」）
 TIER_KINDS = ("windowRule", "blockRule", "blockAction")
@@ -70,10 +72,13 @@ def _latest_conf(user: str, d: dict, extra: dict) -> dict:
     return {**d, "confidencePercent": conf}
 
 
-def _put(user: str, kind: str, parent: str, name: str, reason: str, extra: dict) -> dict:
+def _proposal_id(kind: str, parent: str, name: str) -> str:
+    return ("np_" if kind == "project" else "nt_") + hashlib.sha256(f"{parent}\n{proposals._norm(name)}".encode()).hexdigest()[:20]
+
+
+def _put(user: str, kind: str, parent: str, name: str, reason: str, extra: dict, capped: bool = True) -> dict:
     """取（或新建）提议。已批准但东西后来被删了（调用方已确认没有同名活的）→ 换一条新的。"""
-    item_id = ("np_" if kind == "project" else "nt_") + hashlib.sha256(
-        f"{parent}\n{proposals._norm(name)}".encode()).hexdigest()[:20]
+    item_id = _proposal_id(kind, parent, name)
     d = _get(user, item_id)
     if d and d["status"] == "accepted":
         getter = planner_service.get_project if kind == "project" else planner_service.get_task
@@ -87,7 +92,7 @@ def _put(user: str, kind: str, parent: str, name: str, reason: str, extra: dict)
         if d["status"] == "rejected":
             raise ConflictError("用户已经否掉过这个提议，不要再提")
         return _latest_conf(user, d, extra)
-    if _col().count_documents({"user": user, "kind": kind, "status": "pending"}) >= MAX_PENDING[kind]:
+    if capped and _col().count_documents({"user": user, "kind": kind, "status": "pending"}) >= MAX_PENDING[kind]:  # 直接新建不占待批准名额
         raise TooManyReportsError(f"已有 {MAX_PENDING[kind]} 条待批准的{'项目' if kind == 'project' else '任务'}提议，"
                                   "请先让用户处理旧的")
     reserved = f"p_{uuid.uuid4().hex[:6]}" if kind == "project" else f"t_{uuid.uuid4().hex[:12]}"
@@ -111,7 +116,31 @@ def _clean_reason(reason: str) -> str:
     return " ".join((reason or "").split())[:MAX_REASON]
 
 
-def propose_project(zone_id: str, name: str, reason: str, confidence: int | None = None) -> dict:
+def _create_directly(user: str, kind: str, d: dict, temp: bool, payload: dict, request) -> dict:
+    """v2.74「二」：跳过待批准立即建（同 ``propose_change`` 的直接施加）：走人批准的那条路（``approve`` → ``guard.run_write`` 照旧留审计）。"""
+    from . import direct_log  # noqa: PLC0415 —— direct_log 反过来 import 本文件
+
+    if direct_log.created_within_the_hour(user) >= MAX_DIRECT_CREATES_PER_HOUR:  # 删除要人一个个批，跑飞的 AI 不能无限建
+        if temp:
+            _col().delete_one({"user": user, "id": d["id"], "status": "pending"})
+        raise TooManyReportsError(f"一小时内已经直接新建了 {MAX_DIRECT_CREATES_PER_HOUR} 个项目 / 任务，请过一会儿再建，或不带 directApply 改为提议")
+
+    def go():
+        try:
+            return approve(d["id"], request), None, None
+        except Exception:
+            if temp:  # 临时建的提议不留：没建成就删掉（原来就有的待批准提议不动）
+                _col().delete_one({"user": user, "id": d["id"], "status": "pending"})
+            raise
+
+    return direct_log.run(kind, payload, go)
+
+
+def propose_project(zone_id: str, name: str, reason: str, confidence: int | None = None, direct: bool = False, request=None) -> dict:
+    from . import direct_log  # noqa: PLC0415
+
+    if direct:
+        direct_log.gate("honeycombCreate")  # 先过闸门：不满足条件就 403，什么都不做
     user = current_tenant()
     name = clean_name(name, "项目的 name")
     if planner_service.get_zone(zone_id) is None:
@@ -120,11 +149,23 @@ def propose_project(zone_id: str, name: str, reason: str, confidence: int | None
     same = next((p for p in planner_service.list_projects(zone_id) if proposals._norm(p["name"]) == n), None)
     if same is not None:
         raise ConflictError(f"分区里已有同名项目 {same['id']!r}，请直接用它的 projectId")
-    return _view(user, _put(user, "project", zone_id, name, _clean_reason(reason), {"zoneId": zone_id, "confidencePercent": confidence}))
+    pre = _get(user, _proposal_id("project", zone_id, name))
+    d = _put(user, "project", zone_id, name, _clean_reason(reason), {"zoneId": zone_id, "confidencePercent": confidence}, capped=not direct)
+    if direct:
+        return _create_directly(user, "project", d, not (pre and pre["status"] == "pending"),
+                                {"name": name, "zoneId": zone_id, "reason": _clean_reason(reason), "confidencePercent": confidence}, request)
+    return _view(user, d)
 
 
-def propose_task(project_id: str | None, project_proposal_id: str | None, name: str, reason: str, confidence: int | None = None) -> dict:
+def propose_task(project_id: str | None, project_proposal_id: str | None, name: str, reason: str, confidence: int | None = None,
+                 direct: bool = False, request=None) -> dict:
+    from . import direct_log  # noqa: PLC0415
+
+    if direct:
+        direct_log.gate("honeycombCreate")
     user = current_tenant()
+    if direct and project_proposal_id is not None:
+        raise InvalidInputError("直接新建的任务要挂在已经有的项目下（projectId），不能挂在项目提议下")
     if (project_id is None) == (project_proposal_id is None):
         raise InvalidInputError("projectId 与 projectProposalId 须恰好给一个")
     name = clean_name(name, "任务的 name")
@@ -143,7 +184,12 @@ def propose_task(project_id: str | None, project_proposal_id: str | None, name: 
             real = f"；已批准，请改用 projectId={pp['reservedId']!r}" if pp["status"] == "accepted" else ""
             raise ConflictError(f"这个项目提议已{'批准' if real else '被否掉'}，不能再往下挂{real}")
         parent, extra = "pp:" + pp["id"], {"projectId": None, "parentId": pp["id"], "confidencePercent": confidence}
-    return _view(user, _put(user, "task", parent, name, _clean_reason(reason), extra))
+    pre = _get(user, _proposal_id("task", parent, name))
+    d = _put(user, "task", parent, name, _clean_reason(reason), extra, capped=not direct)
+    if direct:
+        return _create_directly(user, "task", d, not (pre and pre["status"] == "pending"),
+                                {"name": name, "projectId": project_id, "reason": _clean_reason(reason), "confidencePercent": confidence}, request)
+    return _view(user, d)
 
 
 def _project_id_of(user: str, d: dict) -> str | None:
@@ -310,8 +356,8 @@ def _put_edit(user: str, kind: str, item_id: str, extra: dict, reason: str, capp
     if d and d["status"] == "rejected":
         raise ConflictError("用户已经否掉过这个提议，不要再提")
     if d and d["status"] == "pending":
-        if "snapName" in extra and (d.get("snapName"), d.get("snapParent")) != (extra["snapName"], extra["snapParent"]):
-            snap = {"snapName": extra["snapName"], "snapParent": extra["snapParent"]}  # 目标后来被改过：快照跟着刷新
+        snap = {k: extra[k] for k in ("snapName", "snapParent", "snapPlan") if k in extra}
+        if snap and any(d.get(k) != v for k, v in snap.items()):  # 目标后来被改过：快照跟着刷新
             _col().update_one({"user": user, "id": item_id, "status": "pending"}, {"$set": snap})
             d = {**d, **snap}
         return _latest_conf(user, d, extra)
@@ -358,9 +404,12 @@ def _clash(target: str, target_id: str, parent: str, name: str) -> dict | None:
 
 
 def propose_change(target: str, target_id: str, op: str, name: str | None, to_id: str | None, reason: str,
-                   direct: bool = False, request=None, confidence: int | None = None) -> dict:
+                   direct: bool = False, request=None, confidence: int | None = None, plan=...) -> dict:
+    """``plan`` 默认 ``...`` = 体里没给（``schedule`` 的 ``None`` 是「清空排期」，所以不能拿 ``None`` 当没给）。"""
     from . import direct_log  # noqa: PLC0415 —— direct_log 反过来 import 本文件
 
+    if direct and op == "delete":  # v2.74「四」：删除永远要人批准，不看开关，不退回成提议
+        raise InvalidInputError("删除永远要人批准：不能带 directApply，请不带它提议删除")
     if direct:
         direct_log.gate("honeycombRecords")  # 先过闸门：不满足条件就 403，什么都不做
     user = current_tenant()
@@ -373,9 +422,21 @@ def propose_change(target: str, target_id: str, op: str, name: str | None, to_id
     if target == "task" and unclassified.is_bucket(cur):
         raise InvalidInputError(f"任务 {target_id!r} 是「未分类」时间桶（系统任务），不能改")
     if (name is not None) != (op == "rename") or (to_id is not None) != (op == "move"):
-        raise InvalidInputError("rename 只给 name，move 只给 toId，delete 都不给")
+        raise InvalidInputError("rename 只给 name，move 只给 toId，其余都不给")
+    if (plan is not ...) != (op == "schedule"):
+        raise InvalidInputError("schedule 必须给 plan，别的 op 不能给 plan")
+    if op in ("complete", "reopen"):
+        if target != "task":
+            raise InvalidInputError(f"{op} 只能用在任务上，项目没有完成状态")
+        if cur["done"] == (op == "complete"):
+            raise InvalidInputError("任务已经是" + ("完成" if op == "complete" else "未完成") + "状态")
     key = ""
-    if op == "rename":
+    if op == "schedule":
+        plan = validate_plan(plan, label)
+        if plan == cur.get("plan"):
+            raise InvalidInputError("排期和现在的一样")
+        key = f"{plan['start']}\n{plan['end']}" if plan else ""
+    elif op == "rename":
         name = clean_name(name, f"{label}的 name")
         n = proposals._norm(name)
         if n == proposals._norm(cur["name"]):
@@ -394,11 +455,11 @@ def propose_change(target: str, target_id: str, op: str, name: str | None, to_id
         if same is not None:
             raise ConflictError(f"目的地已有同名{label} {same['id']!r}")
         key = to_id
-    elif target == "project":
+    elif op == "delete" and target == "project":
         left = [t for t in planner_service.list_tasks(target_id) if not unclassified.is_bucket(t)]
         if left:
             raise ConflictError(f"项目 {target_id!r} 下还有 {len(left)} 个任务，先提议删掉或移走它的任务")
-    else:
+    elif op == "delete":
         deps = planner_repo.find_dependents(target_id)
         if deps:
             raise ConflictError(f"任务 {target_id!r} 被 {len(deps)} 个任务依赖，不能提议删")
@@ -407,7 +468,8 @@ def propose_change(target: str, target_id: str, op: str, name: str | None, to_id
     temp = not (pre and pre["status"] == "pending")
     d = _put_edit(user, "change", item_id, {"target": target, "targetId": target_id, "op": op,
                                              "name": name, "toId": to_id, "snapName": cur["name"],
-                                             "snapParent": _parent(target, cur), "confidencePercent": confidence},
+                                             "snapParent": _parent(target, cur), "confidencePercent": confidence,
+                                             "plan": plan if op == "schedule" else None, **({"snapPlan": cur.get("plan")} if op == "schedule" else {})},
                   _clean_reason(reason), capped=not direct)
     if direct:  # 契约「五」：跳过待批准立即落地（仍走 guard.run_write，高风险写的二次设防照旧）
         if d["status"] == "rejected":
@@ -422,7 +484,7 @@ def propose_change(target: str, target_id: str, op: str, name: str | None, to_id
                 raise
 
         return direct_log.run("change", {"target": target, "targetId": target_id, "op": op, "name": name, "toId": to_id,
-                                         "reason": _clean_reason(reason), "confidencePercent": confidence}, go)
+                                         "plan": plan if op == "schedule" else None, "reason": _clean_reason(reason), "confidencePercent": confidence}, go)
     return _change_view(d)
 
 
@@ -470,7 +532,7 @@ def _change_view(d: dict) -> dict:  # snapName / snapParent 是内部快照，�
     return {"id": d["id"], "kind": "change", "status": d["status"], "op": d["op"], "target": d["target"],
             "targetId": d["targetId"], "targetName": cur["name"] if cur else None,
             "projectId": cur["projectId"] if cur and d["target"] == "task" else None,
-            "name": d["name"], "toId": d["toId"], "toName": to_name, "reason": d["reason"],
+            "name": d["name"], "toId": d["toId"], "toName": to_name, "plan": d.get("plan"), "reason": d["reason"],
             "createdAt": d["createdAt"].replace(tzinfo=timezone.utc).isoformat(), "createdId": None,
             "confidencePercent": d.get("confidencePercent")}
 
@@ -490,8 +552,11 @@ def _precheck(d: dict) -> None:
     if cur is None:
         raise ConflictError("要改的东西已不存在，批不了；请选「不要」")
     if (d["op"] == "rename" and cur["name"] != d.get("snapName")) or \
-            (d["op"] == "move" and _parent(d["target"], cur) != d.get("snapParent")):
+            (d["op"] == "move" and _parent(d["target"], cur) != d.get("snapParent")) or \
+            (d["op"] == "schedule" and cur.get("plan") != d.get("snapPlan")):
         raise ConflictError("目标已被改过，请选「不要」")
+    if d["op"] in ("complete", "reopen") and cur["done"] == (d["op"] == "complete"):
+        raise ConflictError("任务已经是" + ("完成" if d["op"] == "complete" else "未完成") + "状态，批不了；请选「不要」")
     label = "项目" if d["target"] == "project" else "任务"
     if d["op"] == "rename":
         same = _clash(d["target"], d["targetId"], _parent(d["target"], cur), d["name"])
@@ -513,6 +578,10 @@ def _reflected(user: str, d: dict) -> str | None | bool:
         return cur is None
     if cur is None:
         return False
+    if d["op"] == "schedule":
+        return cur.get("plan") == d["plan"]
+    if d["op"] in ("complete", "reopen"):
+        return cur["done"] == (d["op"] == "complete")
     return cur["name"] == d["name"] if d["op"] == "rename" else _parent(d["target"], cur) == d["toId"]
 
 
@@ -583,7 +652,8 @@ def _apply(user: str, d: dict, request, mark, human: bool) -> dict:
                             action=lambda actor: (planner_service.delete_project if d["target"] == "project"
                                                   else planner_service.delete_task)(d["targetId"]))
         else:
-            fields = {"name": d["name"]} if d["op"] == "rename" else \
+            fields = {"name": d["name"]} if d["op"] == "rename" else {"plan": d["plan"]} if d["op"] == "schedule" else \
+                {"done": d["op"] == "complete"} if d["op"] in ("complete", "reopen") else \
                 {"zoneId" if d["target"] == "project" else "projectId": d["toId"]}
             guard.run_write(request, op=audit.OP_UPDATE, object_type=d["target"] + "s", entity_id=d["targetId"],
                             changes=fields, action=lambda actor: (planner_service.update_project if d["target"] == "project"

@@ -9,7 +9,7 @@ import pytest
 from _tier_common import API, BEARER, SET, db
 
 DONE = f"{API}/activity/onboarding/done"
-OFF = {"enabled": False, "windowsClassify": False, "honeycombRecords": False}
+OFF = {"enabled": False, "windowsClassify": False, "honeycombRecords": False, "honeycombCreate": False}
 PACKS = {"claude-code": "claude", "codex": "gpt", "gemini-cli": "gemini", "*": "deepseek"}
 
 
@@ -124,7 +124,7 @@ def test_done_on_old_account_without_doc_inserts_defaults(old):
 def test_n01_n02_fresh_install(client):
     s = client.get(SET).json()
     assert s["tiers"] is True and s["version"] == 1 and s["tiersSince"]
-    assert s["agentDirect"] == {"enabled": True, "windowsClassify": True, "honeycombRecords": False}
+    assert s["agentDirect"] == {"enabled": True, "windowsClassify": True, "honeycombRecords": False, "honeycombCreate": False}
     assert abs((datetime.now(timezone.utc) - datetime.fromisoformat(s["tiersSince"])).total_seconds()) < 30
     assert client.get(SET).json() == s and db()["activity_settings"].count_documents({}) == 1
 

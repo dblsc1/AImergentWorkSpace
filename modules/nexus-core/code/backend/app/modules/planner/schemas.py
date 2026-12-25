@@ -167,6 +167,8 @@ class AuditEntryOut(_Out):
     outcome: str
     changes: dict[str, Any] = Field(default_factory=dict)
     before: dict[str, Any] = Field(default_factory=dict)  # v2.69：以前的记录没有，读出来是 {}
+    port: str | None = None  # v2.74：admin / employee / null；以前的记录没有
+    via: str | None = None  # v2.74：AI 直接施加带出来的写入是 "ai-direct"，其余 null
     reason: str | None = None
 
 

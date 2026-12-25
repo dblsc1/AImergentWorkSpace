@@ -22,8 +22,8 @@ from .proposals import ConflictError
 
 DEFAULT_THRESHOLD = 80
 MAX_DOMAINS = 200
-AGENT_OFF = {"enabled": False, "windowsClassify": False, "honeycombRecords": False}
-AGENT_FRESH = {"enabled": True, "windowsClassify": True, "honeycombRecords": False}
+AGENT_OFF = {"enabled": False, "windowsClassify": False, "honeycombRecords": False, "honeycombCreate": False}
+AGENT_FRESH = {"enabled": True, "windowsClassify": True, "honeycombRecords": False, "honeycombCreate": False}
 DEFAULT_PACKS = {"claude-code": "claude", "codex": "gpt", "gemini-cli": "gemini", "*": "deepseek"}
 _DOMAIN = re.compile(r"^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
 
@@ -96,12 +96,14 @@ def tiers_on() -> bool:
     return bool((blocks_repo.get_settings(current_tenant()) or {}).get("tiers"))
 
 
-def put(if_match: str | None, tiers: bool, agent_direct: dict, threshold: int | None = None, extra: dict | None = None) -> dict:
+def put(if_match: str | None, tiers: bool, agent_direct: dict, threshold: int | None = None, extra: dict | None = None, request=None) -> dict:
     from ..detector.rules import RulesError, _if_match  # noqa: PLC0415 —— detector 反过来 import activity，顶层 import 成环
 
     expected = _if_match(if_match)
     user, now = current_tenant(), datetime.now(timezone.utc)
     doc = blocks_repo.get_settings(user) or {}
+    old_direct = {**AGENT_OFF, **doc.get("agentDirect", {})}
+    agent_direct = {**old_direct, **agent_direct}  # v2.74：请求里没给的分开关（老客户端不知道 honeycombCreate）保留原值
     fields = {"tiers": tiers, "agentDirect": agent_direct, "updatedAt": now,
               "tiersSince": now if tiers and not doc.get("tiers") else doc.get("tiersSince")}
     if threshold is not None:  # 省了保留原值
@@ -116,7 +118,11 @@ def put(if_match: str | None, tiers: bool, agent_direct: dict, threshold: int | 
         fields["migratedAt"] = now
     if not blocks_repo.put_settings(user, expected, fields):
         raise RulesError(412, "设置刚被别处改过：请重新读取后再改", currentVersion=(blocks_repo.get_settings(user) or {}).get("version", 0))
-    from . import reconcile  # noqa: PLC0415 —— 对账 import 的东西多，放到用时
+    from . import decision_audit, reconcile  # noqa: PLC0415 —— 对账 import 的东西多，放到用时
+
+    changed = {k: v for k, v in agent_direct.items() if v != old_direct.get(k)}
+    if changed:  # v2.74「五」：开关的改动进改动记录
+        decision_audit.record_settings_change(request, changed, {k: old_direct.get(k) for k in changed})
 
     reconcile.kick()  # 契约「四」：tiers 变化 → 尽快对账（关着 / 刚关掉什么都不做）
     return get()

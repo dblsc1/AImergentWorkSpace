@@ -395,6 +395,7 @@
         });
         var cancel = button("取消", "quiet", function () { resetId = null; drawPeople(); focusCard({ id: m.id, act: "reset" }); });
         acts.appendChild(ok); acts.appendChild(cancel);
+        pw.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.isComposing && !ok.disabled) ok.click(); });
       } else {
         var look = button("看蜂巢", "quiet", function () { watch(m, look); }, "look");
         look.disabled = !!m.disabled; acts.appendChild(look);

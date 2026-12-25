@@ -120,6 +120,43 @@ const many = Array.from({ length: 130 }, (_, i) => row({ op: "delete", objectTyp
 const limited = S.changeRows(many, nameOf);
 assert.strictEqual(limited.length, 100);
 assert.strictEqual(limited[0].object, "任务 n0", "新的在前：保留服务端给的顺序，取前 100");
+// 「四十二」3：开关行、管理员
+const sw = S.changeRows([
+  { at: "2026-12-23T06:32:00Z", op: "update", objectType: "settings", objectId: "agentDirect", actor: "human", port: "admin", outcome: "applied", changes: { honeycombCreate: true }, before: { honeycombCreate: false } },
+  { at: "2026-12-23T06:32:00Z", op: "update", objectType: "settings", objectId: "agentDirect", actor: "human", port: "employee", outcome: "applied", changes: { enabled: true, windowsClassify: false }, before: { enabled: false, windowsClassify: true } },
+  { at: "2026-12-23T06:32:00Z", op: "update", objectType: "settings", objectId: "agentDirect", actor: "human", outcome: "applied", changes: { other: 1 }, before: {} },
+  { at: "2026-12-23T06:32:00Z", op: "delete", objectType: "tasks", objectId: "t1", actor: "human", port: "admin", outcome: "applied", before: { name: "x" } }], nameOf).map((r) => [r.who, r.what, r.object, ...r.values]);
+assert.deepStrictEqual(sw, [
+  ["管理员", "可以直接新建项目和任务", "AI 权限", "关 → 开"],
+  ["人", "允许 agent 直接施加、可以直接施加窗口分类", "AI 权限", "允许 agent 直接施加：关 → 开", "可以直接施加窗口分类：开 → 关"],
+  ["管理员", "删除", "任务 x"]]);
+// 「四十二」3：AI 直接施加带出来的改名（via: ai-direct，actor 仍是 human）写「AI」，在管理端口上也一样
+assert.deepStrictEqual(S.changeRows([
+  { at: "2026-12-23T06:32:00Z", op: "update", objectType: "tasks", objectId: "t1", actor: "human", via: "ai-direct", port: "employee", outcome: "applied", changes: { name: "新" }, before: { name: "旧" } },
+  { at: "2026-12-23T06:32:00Z", op: "update", objectType: "tasks", objectId: "t1", actor: "human", via: null, port: "employee", outcome: "applied", changes: { name: "新" }, before: { name: "旧" } }], nameOf).map((r) => r.who), ["AI", "人"]);
+// 「四十二」3：AI 直接施加的新建、排期、标完成也列；人自己做的这几种不列
+const ai = (o) => ({ at: "2026-12-23T06:32:00Z", objectType: "tasks", objectId: "t9", actor: "human", via: "ai-direct", outcome: "applied", before: {}, ...o });
+assert.deepStrictEqual(S.changeRows([
+  ai({ op: "create", changes: { projectId: "p1", name: "<b>新任务</b>" } }),
+  ai({ op: "update", changes: { plan: { start: "2026-12-25", end: "2026-12-28" } }, before: { name: "写报告", plan: null } }),
+  ai({ op: "update", changes: { plan: null }, before: { name: "写报告", plan: { start: "2026-12-25", end: "2026-12-25" } } }),
+  ai({ op: "update", changes: { done: true }, before: { name: "写报告", done: false } }),
+  ai({ op: "update", changes: { done: false }, before: { name: "写报告", done: true } }),
+  ai({ op: "update", changes: { plannedWeight: 2 }, before: { name: "写报告" } }),
+  ai({ op: "create", via: null, changes: { name: "人建的" } }),
+  ai({ op: "update", via: null, changes: { done: true }, before: { name: "人勾的" } })], nameOf).map((r) => [r.who, r.what, r.object, ...r.values]), [
+  ["AI", "新建", "任务 <b>新任务</b>"],
+  ["AI", "排期", "任务 写报告", "— → 12-25 至 12-28"],
+  ["AI", "排期", "任务 写报告", "12-25 → —"],
+  ["AI", "标完成", "任务 写报告"],
+  ["AI", "改回未完成", "任务 写报告"]]);
+// AI 直接施加的新建 / 排期 / 标完成最多 30 行；人的改动不受它挤占；changes 不是对象不炸
+const flood = [];
+for (let i = 0; i < 80; i++) flood.push(ai({ op: "create", objectId: "t" + i, changes: { name: "n" + i } }));
+flood.push({ at: "2026-12-23T06:32:00Z", op: "delete", objectType: "tasks", objectId: "tz", actor: "human", outcome: "applied", before: { name: "人删的" } });
+const floodRows = S.changeRows(flood, nameOf);
+assert.strictEqual(floodRows.length, 31); assert.strictEqual(floodRows[30].object, "任务 人删的");
+assert.deepStrictEqual(S.changeRows([ai({ op: "update", changes: "oops", before: 7 })], nameOf), []);
 assert.deepStrictEqual(S.changeRows(null, nameOf), []);
 assert.deepStrictEqual(S.changeRows([null, undefined], nameOf), []);   // 清单里混进空项不炸
 console.log("hex-settings-card.test.js ok");

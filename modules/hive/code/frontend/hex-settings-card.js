@@ -120,17 +120,33 @@
   var stampText = (typeof module !== "undefined" && module.exports ? require("./hex-deleted.js") : window.HexDeleted).stampText;   // hex-deleted.js 在本文件之前加载
   var CHANGE_KEY = { name: ["改名", null], zoneId: ["移动", "zones"], projectId: ["改归属", "projects"] };
   var CHANGE_OP = { delete: "删除", approve: "批准", reject: "不要", restore: "恢复", purge: "彻底清除" };
-  var CHANGE_TYPES = ["zones", "projects", "tasks", "proposals", "reports"];
-  var CHANGE_LIMIT = 100;
+  var CHANGE_TYPES = ["zones", "projects", "tasks", "proposals", "reports", "settings"];
+  var SWITCH_WORD = { enabled: "允许 agent 直接施加", windowsClassify: "可以直接施加窗口分类", honeycombRecords: "可以直接改我的项目和任务", honeycombCreate: "可以直接新建项目和任务" };
+  var CHANGE_LIMIT = 100, AI_ROWS_LIMIT = 30;
+  function planText(p) { return p && typeof p.start === "string" && typeof p.end === "string" ? (p.start === p.end ? p.start.slice(5) : p.start.slice(5) + " 至 " + p.end.slice(5)) : "—"; }
+  function whoWord(e) { return e.via === "ai-direct" || e.actor === "ai" ? "AI" : e.port === "admin" ? "管理员" : "人"; }   // via：AI 直接施加带出来的写入（v2.74「七」），actor 仍是 human
   var KIND_WORD = { zones: "分区", projects: "项目", tasks: "任务" };   // 提案 / 报告没有种类字
   /** GET planner/audit 的回答（新的在前）→ 要显示的行：[{time, who, what, object, values: [字]}]。nameOf(类型, id) → 名字或 null。
    *  object = 种类字 + 对象的名字（before.name，批准 / 不要取 changes.name，再查已知名字，再写 id）；改名行不重复名字，只留种类字。 */
   function changeRows(items, nameOf) {
-    var rows = [];
+    var rows = [], aiRows = 0;
     (items || []).forEach(function (e) {
       if (!e || rows.length >= CHANGE_LIMIT || e.outcome !== "applied" || CHANGE_TYPES.indexOf(e.objectType) < 0) return;
-      var changes = e.changes || {}, before = e.before || {}, what, values = [], renamed = false;
-      if (e.op === "update") {
+      var obj = function (v) { return v && typeof v === "object" ? v : {}; };   // 服务端给的不是对象：当空的，不能抛
+      var changes = obj(e.changes), before = obj(e.before), what, values = [], renamed = false;
+      if (e.objectType === "settings") {   // 「四十二」3：AI 权限开关的改动，值写开 / 关
+        var sw = Object.keys(SWITCH_WORD).filter(function (k) { return k in changes; });
+        if (e.op !== "update" || !sw.length) return;
+        rows.push({ time: stampText(e.at), who: whoWord(e), what: sw.map(function (k) { return SWITCH_WORD[k]; }).join("、"), object: "AI 权限", values: sw.map(function (k) { return (sw.length > 1 ? SWITCH_WORD[k] + "：" : "") + (before[k] === true ? "开" : "关") + " → " + (changes[k] === true ? "开" : "关"); }) });
+        return;
+      }
+      var ai = e.via === "ai-direct";   // 「四十二」3：AI 直接施加的另外也列新建、排期、标完成（人自己做的这几种照旧不列）
+      var aiOnly = ai && (e.op === "create" || (e.op === "update" && ("plan" in changes || "done" in changes)));
+      if (aiOnly && ++aiRows > AI_ROWS_LIMIT) return;   // 这三种最多 30 行，免得把人自己的改动挤出去
+      if (ai && e.op === "create") what = "新建";
+      else if (ai && e.op === "update" && "plan" in changes) { what = "排期"; values = [planText(before.plan) + " → " + planText(changes.plan)]; }
+      else if (ai && e.op === "update" && "done" in changes) what = changes.done === true ? "标完成" : "改回未完成";
+      else if (e.op === "update") {
         var keys = Object.keys(CHANGE_KEY).filter(function (k) { return k in changes; });
         if (!keys.length) return;
         var show = function (k, v) { var kind = CHANGE_KEY[k][1]; return v === undefined || v === null || v === "" ? "—" : String(kind ? nameOf(kind, v) || v : v); };
@@ -139,9 +155,9 @@
         renamed = "name" in changes;
       } else if (CHANGE_OP[e.op]) what = CHANGE_OP[e.op];
       else return;
-      var name = before.name || (e.op === "approve" || e.op === "reject" ? changes.name : "") || nameOf(e.objectType, e.objectId) || e.objectId;
+      var name = before.name || (e.op === "approve" || e.op === "reject" || e.op === "create" ? changes.name : "") || nameOf(e.objectType, e.objectId) || e.objectId;
       var kindWord = KIND_WORD[e.objectType] || "";
-      rows.push({ time: stampText(e.at), who: e.actor === "ai" ? "AI" : "人", what: what, object: renamed ? kindWord : (kindWord ? kindWord + " " : "") + name, values: values });
+      rows.push({ time: stampText(e.at), who: whoWord(e), what: what, object: renamed ? kindWord : (kindWord ? kindWord + " " : "") + name, values: values });
     });
     return rows;
   }
@@ -304,23 +320,25 @@
 
     // ── AI 权限 ──
     var perm = card("permissions", "AI 权限"), permMsg = msgLine(perm);
-    var swDirect = option(perm, "checkbox", "允许 agent 直接施加", { "data-key": "agentDirect.enabled" }), swWindows = option(perm, "checkbox", "可以直接施加窗口分类"), swRecords = option(perm, "checkbox", "可以直接增删改我的项目记录");
-    swWindows.dataset.key = "agentDirect.windowsClassify"; swRecords.dataset.key = "agentDirect.honeycombRecords"; swDirect.dataset.key = "agentDirect.enabled";
-    swWindows.parentNode.classList.add("hs-sub"); swRecords.parentNode.classList.add("hs-sub");
+    var swDirect = option(perm, "checkbox", "允许 agent 直接施加", { "data-key": "agentDirect.enabled" }), swWindows = option(perm, "checkbox", "可以直接施加窗口分类"), swRecords = option(perm, "checkbox", "可以直接改我的项目和任务"), swCreate = option(perm, "checkbox", "可以直接新建项目和任务");
+    swWindows.dataset.key = "agentDirect.windowsClassify"; swRecords.dataset.key = "agentDirect.honeycombRecords"; swCreate.dataset.key = "agentDirect.honeycombCreate"; swDirect.dataset.key = "agentDirect.enabled";
+    swWindows.parentNode.classList.add("hs-sub"); swRecords.parentNode.classList.add("hs-sub"); swCreate.parentNode.classList.add("hs-sub");
     var swRules = option(perm, "checkbox", "允许 AI 直接改分类规则"); swRules.dataset.key = "aiDirectRules";
     perm.appendChild(permMsg);
     repainters.push(function () {
       var d = (acct && acct.agentDirect) || {};
       [swDirect, swWindows, swRecords].forEach(function (c) { c.parentNode.hidden = !acct; });
-      if (!busy) { swDirect.checked = d.enabled === true; swWindows.checked = d.windowsClassify === true; swRecords.checked = d.honeycombRecords === true; }
+      swCreate.parentNode.hidden = !acct || !("honeycombCreate" in d);   // 旧后端的回答里没有这个键：不出
+      if (!busy) { swDirect.checked = d.enabled === true; swWindows.checked = d.windowsClassify === true; swRecords.checked = d.honeycombRecords === true; swCreate.checked = d.honeycombCreate === true; }
       swRules.parentNode.hidden = !rulesDoc; if (!busy) swRules.checked = !!rulesDoc && rulesDoc.aiDirectRules === true;
       [swDirect, swRules].forEach(function (c) { c.disabled = busy; });
-      swWindows.disabled = swRecords.disabled = busy || !swDirect.checked;   // 总开关关着，分开关不可改
+      swWindows.disabled = swRecords.disabled = swCreate.disabled = busy || !swDirect.checked;   // 总开关关着，分开关不可改
       perm.hidden = !acct && !rulesDoc;
     });
     swDirect.addEventListener("change", function () { putAccount({ agentDirect: { enabled: swDirect.checked } }, permMsg); });
     swWindows.addEventListener("change", function () { putAccount({ agentDirect: { windowsClassify: swWindows.checked } }, permMsg); });
     swRecords.addEventListener("change", function () { putAccount({ agentDirect: { honeycombRecords: swRecords.checked } }, permMsg); });
+    swCreate.addEventListener("change", function () { putAccount({ agentDirect: { honeycombCreate: swCreate.checked } }, permMsg); });
     swRules.addEventListener("change", function () {
       if (busy) return;
       busy = true; repaint(); say(permMsg, "");

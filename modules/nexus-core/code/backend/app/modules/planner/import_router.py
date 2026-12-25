@@ -23,7 +23,8 @@ from typing import Any
 
 from fastapi import APIRouter, Request
 
-from .errors import InvalidInputError, StalePlanError
+from ...scope import caller
+from .errors import ForbiddenError, InvalidInputError, StalePlanError
 from .import_apply import apply_plan
 from .import_diff import build_plan
 from .schemas import ImportRequest, ImportResultOut
@@ -51,6 +52,8 @@ def _reject_forbidden_fields(body: ImportRequest) -> None:
 @router.post("/import", response_model=ImportResultOut)
 def import_planner(body: ImportRequest, request: Request) -> dict[str, Any]:
     _reject_forbidden_fields(body)
+    if body.allowDelete and caller().scope is not None:  # v2.74「四」：先于任何写入（guard 里还有一道，那一道在删除那一步才到）
+        raise ForbiddenError("带范围的令牌（设备令牌、MCP）不能在 import 里删除（allowDelete）：删除只能由登录的人做（契约 v2.74「四」）")
     payload = {"zones": body.zones, "projects": body.projects, "tasks": body.tasks}
     plan = build_plan(payload, allow_delete=body.allowDelete)
 

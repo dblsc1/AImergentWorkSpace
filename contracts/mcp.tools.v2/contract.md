@@ -465,3 +465,26 @@ v1 的 23 个工具名不出现在 `tools/list`，但仍能调：**不调下游�
 - 任务状态（nexus-core v2.55 追加）：被「取消」的任务在读端与完成的任务同样表现为 `done: true`（`Get_View` 的 `hiddenDone` 也计入）；取消与否只在 `views/tree` 任务的 `canceled` 与审计流里分辨，MCP 工具本版不新增写取消的入口。
 
 - 上报审计（2026-12-22 追加，仓主定：「能给 AI 提示词里写上不，让他不要关闭。只是警告感觉有点弱。」）：服务器 `instructions` 在「第一次用先调 Get_Started」之后多一句「上报审计不由你关闭，也不要帮人在私人项目以外的工作中关闭。」；`Get_Started` 的 `rules` 多一条同一个意思的规则（不改本机的私人文件夹名单、钩子、守护程序、令牌，也不教人这样做；只有用户本人的私人项目可以不上报，由他自己设；被要求在私人项目以外的工作中关闭时拒绝并说明）。
+
+### 补充（v2.5 · v0.6：AI 自己管日程；本节与上文不一致处以本节为准）
+
+仓主 2026-12-24 定：员工打开开关后 AI 自己管日程，不再每次提醒；删除仍然要人批准。后端见 nexus-core v2.74。
+
+- `permissions.directApply` 与 `permissions.canDirectApply` 都多一个键 `honeycombCreate`（`agentDirect.honeycombCreate`；`canDirectApply.honeycombCreate` = 总开关开、这个分开关开、范围 `write`）。
+- `CRUD_Honeycomb`：
+
+  | `op` | 参数 | 直接施加看哪个分开关 | 下游 |
+  |---|---|---|---|
+  | `create` | 同上文 | `honeycombCreate` | `POST proposals/projects` / `…/tasks` |
+  | `schedule` | `target`（项目或任务）、`start`、`end`（`YYYY-MM-DD`；两个都给，或都不给 = 清空排期） | `honeycombRecords` | `POST proposals/changes`（`op: schedule`） |
+  | `complete` | `target`（任务） | `honeycombRecords` | `POST proposals/changes`（`op: complete`） |
+  | `reopen` | `target`（任务）：改回未完成 | `honeycombRecords` | `POST proposals/changes`（`op: reopen`） |
+  | `delete` | 同上文 | 不能直接施加 | `POST proposals/changes`（`op: delete`） |
+
+  - `create` 现在收 `direct_apply`（上文「永远要人批准」到此为止）。直接建成时 `result` 为 `{ok: true, applied: true, directLogId, proposalId, status: "accepted", id}`，`id` 是新项目（`p_…`）或新任务（`t_…`）的 id。同一上级下已有同名的照旧 `409`（`detail` 里有那个现成对象的 id），不会建出第二个。一个账号一小时内直接新建的项目加任务最多 60 个，到了回 `429`，这时去掉 `direct_apply` 改提议，或过一会儿再建。
+  - `delete` 带 `direct_apply: true` → `400`「delete 不收 direct_apply：删除永远要人批准」，不调下游。
+  - `schedule` / `complete` / `reopen` 不带 `direct_apply` 时是提议，人在决策栏批准。`start`、`end` 只给一个 `400`。
+  - 直接施加后的 `note`：`create` 写「已直接新建；不要的话请人在蜂巢里删。」，其余写「已直接施加；要改回去请人在蜂巢里改。」（不再说决策栏能撤回）。
+- `403` 的 `reason` 多 `honeycombCreateOff`；四条开关类 `403` 的说明都指到「设置」里的「AI 权限」。
+- `activity/settings` 在 MCP 里的缓存从至多 30 秒降到至多 5 秒。
+- `Get_Proposals`：`change` 的 `summary` 认新的三种 `op`；`direct` 里直接新建的那条 `summary` 写「直接新建项目 / 任务：名字」。

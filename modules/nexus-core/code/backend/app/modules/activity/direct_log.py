@@ -17,13 +17,14 @@ from ...scope import caller
 from ...tenant import current as current_tenant
 from ..detector import repo as detector_repo
 from ..detector.rules import RulesError
+from ..planner import audit
 from ..planner.errors import NotFoundError
 from . import activity_settings, blocks_repo, reconcile
 from .proposals import ConflictError
 
 _COLL, RETAIN_DAYS = "activity_direct_log", 90
 _ready = False
-_NEEDS = {"windowRule": "windowsClassify", "blockRule": "windowsClassify", "blockAction": "windowsClassify", "change": "honeycombRecords", "sessionChange": "honeycombRecords", "ignore": "windowsClassify"}
+_NEEDS = {"windowRule": "windowsClassify", "blockRule": "windowsClassify", "blockAction": "windowsClassify", "change": "honeycombRecords", "sessionChange": "honeycombRecords", "project": "honeycombCreate", "task": "honeycombCreate", "ignore": "windowsClassify"}
 
 
 def _col():
@@ -58,16 +59,24 @@ def run(kind: str, payload: dict, fn, finish=None) -> dict:
     user, lid = current_tenant(), "dl_" + secrets.token_hex(8)
     _col().insert_one({"user": user, "id": lid, "at": _now(), "actor": "ai", "kind": kind, "payload": payload, "state": "pending",
                        "before": None, "after": None, "undoneAt": None})
+    mark = audit.AI_DIRECT.set(True)  # v2.74「七」：这一段里留下的改动记录带 via: "ai-direct"
     try:
         result, before, after = fn()
     except Exception:
         _col().delete_one({"user": user, "id": lid})
         raise
+    finally:
+        audit.AI_DIRECT.reset(mark)
     _col().update_one({"user": user, "id": lid}, {"$set": {"before": before, "after": after}})
     if finish is not None:
         finish()
     _col().update_one({"user": user, "id": lid}, {"$set": {"state": "done"}})
     return {"applied": True, "directLogId": lid, "result": result}
+
+
+def created_within_the_hour(user: str) -> int:
+    """v2.74「二」：这个租户最近一小时直接新建了几个项目 / 任务（没建成的那条已被 ``run`` 删掉，不算）。"""
+    return _col().count_documents({"user": user, "kind": {"$in": ["project", "task"]}, "at": {"$gte": _now() - timedelta(hours=1)}})
 
 
 def _out(d: dict, human: bool = True) -> dict:

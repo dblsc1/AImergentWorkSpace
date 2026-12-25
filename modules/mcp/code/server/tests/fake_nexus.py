@@ -66,12 +66,12 @@ EVIL_APP = "fire\nfox​"
 
 def settings_for(tenant):
     s = {"version": 3, "tiers": True, "tiersSince": "2026-10-20T00:00:00+08:00",
-         "agentDirect": {"enabled": True, "windowsClassify": True, "honeycombRecords": False},
+         "agentDirect": {"enabled": True, "windowsClassify": True, "honeycombRecords": False, "honeycombCreate": True},
          "highConfidenceThresholdPercent": 65 if tenant == "u_alice" else 80}
     if tenant == "u_tiersoff":
-        s.update(tiers=False, agentDirect={"enabled": False, "windowsClassify": False, "honeycombRecords": False})
+        s.update(tiers=False, agentDirect={"enabled": False, "windowsClassify": False, "honeycombRecords": False, "honeycombCreate": False})
     if tenant == "u_off":
-        s["agentDirect"] = {"enabled": False, "windowsClassify": False, "honeycombRecords": False}
+        s["agentDirect"] = {"enabled": False, "windowsClassify": False, "honeycombRecords": False, "honeycombCreate": False}
     return s
 
 
@@ -120,7 +120,9 @@ QUESTIONS = {"items": [{"id": "aq_1", "status": "answered", "title": "上午 10 
 REPORTS = {"items": [{"id": "rp_1", "status": "approved", "summary": "归类 8 段", "createdAt": "2026-10-23T10:00:00+08:00",
                       "decidedAt": "2026-10-23T11:00:00+08:00"}]}
 SECRETARY = {"items": [{"id": "sr_1", "date": "2026-10-24", "text": "不外露", "updatedAt": "2026-10-24T12:00:00+08:00", "revision": 2}]}
-DIRECT = {"items": [{"id": "dl_1", "at": "2026-10-24T11:00:00+08:00", "actor": "ai", "kind": "windowRule", "payload": {}, "undoneAt": None},
+DIRECT = {"items": [{"id": "dl_3", "at": "2026-10-24T11:40:00+08:00", "actor": "ai", "kind": "task", "payload": {"name": "新任务"}, "undoneAt": None},
+                    {"id": "dl_4", "at": "2026-10-24T11:45:00+08:00", "actor": "ai", "kind": "project", "payload": {"name": "新项目"}, "undoneAt": None},
+                    {"id": "dl_1", "at": "2026-10-24T11:00:00+08:00", "actor": "ai", "kind": "windowRule", "payload": {}, "undoneAt": None},
                     {"id": "dl_2", "at": "2026-10-24T11:30:00+08:00", "actor": "ai", "kind": "blockAction", "payload": {},
                      "undoneAt": "2026-10-24T12:00:00+08:00"}]}
 HISTORY = {
@@ -221,6 +223,15 @@ def post_result(path, q, tenant, body, scope):
             return 403, {"detail": "总开关没开", "reason": "agentDirectOff"}
         if scope != "write":
             return 403, {"detail": "needs write", "reason": "needWriteScope"}
+        # u_noswitch：只有总开关开，三个分开关都没开（各路径回各自缺的那个）
+        if tenant == "u_noswitch":
+            why = ("honeycombCreateOff" if path.endswith(("/projects", "/tasks")) else
+                   "honeycombRecordsOff" if "/proposals/changes" in path else "windowsClassifyOff")
+            return 403, {"detail": "分开关没开", "reason": why}
+        if path.endswith(("/proposals/projects", "/proposals/tasks")):   # 直接建成：result 是提议视图，createdId 是新对象
+            made = "p_new1" if path.endswith("/projects") else "t_new1"
+            return 200, {"applied": True, "directLogId": f"dl_{Fake.counter}",
+                         "result": {"id": f"np_dir{Fake.counter}", "status": "accepted", "createdId": made}}
         return 200, {"applied": True, "directLogId": f"dl_{Fake.counter}", "result": {"ruleId": "r_new1"} if path.endswith("window-rules") else {}}
     text = json.dumps(body, ensure_ascii=False)
     if "CONFLICT" in text:

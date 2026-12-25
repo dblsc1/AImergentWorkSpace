@@ -215,6 +215,7 @@ class _AgentDirect(BaseModel):
     enabled: StrictBool
     windowsClassify: StrictBool
     honeycombRecords: StrictBool
+    honeycombCreate: StrictBool = None  # type: ignore[assignment]  # v2.74：省 = 保留原值（老客户端）；明写 null 不算省，422
 
 
 class _Pet(BaseModel):
@@ -258,9 +259,9 @@ def get_settings(response: Response) -> dict:
 async def put_settings(request: Request, response: Response) -> dict:
     b = await _human(request, SettingsIn, "改账号设置")
     return _etag(response, await run_in_threadpool(activity_settings.put, request.headers.get("if-match"),
-                                                   b.tiers, b.agentDirect.model_dump(), b.highConfidenceThresholdPercent,
+                                                   b.tiers, b.agentDirect.model_dump(exclude_none=True), b.highConfidenceThresholdPercent,
                                                    {k: (v.model_dump(exclude_none=True) if k == "pet" else v) for k in _NEW_KEYS
-                                                    if k in b.model_fields_set and (v := getattr(b, k)) is not None}))
+                                                    if k in b.model_fields_set and (v := getattr(b, k)) is not None}, request))
 
 
 _NEW_KEYS = ("liveAskMinutes", "liveAskEnabled", "browserDomains", "pet")
